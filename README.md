@@ -48,6 +48,10 @@ through a real-time **3D renderer** made of pen strokes (or the classic 2D side 
 engine sound with an automatic gearbox, and a desert canyon test track. It runs with a keyboard or a touch
 screen, so it works on phones, tablets and Chromebooks.
 
+There is also **[Rattle Run](#rattle-run--a-physics-obstacle-course-driving-game)** (`dist/RattleRun.sb3`), a
+physics obstacle-course game: 16 levels, 8 vehicles, seesaws, rope bridges, lifts, swings and crates, all on
+a rigid-body physics engine written in the same JavaScript dialect.
+
 ## Quick start
 
 ```sh
@@ -408,6 +412,153 @@ speed, gear, RPM, damage and the sound voices. It can hold keys (`up@10-300`), t
 coordinates (`m:X:Y@from-to`) and set variables (`set:checkpoint:1@8`). With `AUTOPILOT=1` it also uses the
 lean keys to keep the truck level.
 
+## Rattle Run — a physics obstacle-course driving game
+
+`dist/RattleRun.sb3`, source in `games/rattle/` (`rattle.js`, `physics.js`, and the level tools).
+
+<p align="center">
+  <img src="docs/rattle-title.png" width="400" alt="Rattle Run title screen">
+  <img src="docs/rattle-select.png" width="400" alt="Level select">
+  <img src="docs/rattle-seesaw.png" width="400" alt="The buggy on a seesaw">
+  <img src="docs/rattle-bridge.png" width="400" alt="A rope bridge sagging under the car">
+  <img src="docs/rattle-logs.png" width="400" alt="The monster truck rolling over logs in the snow">
+  <img src="docs/rattle-lift.png" width="400" alt="The rover riding a lift at night">
+  <img src="docs/rattle-touch.png" width="400" alt="Touch pedals">
+  <img src="docs/rattle-clear.png" width="400" alt="Level cleared">
+</p>
+
+Get each vehicle to the checkered flag without landing on its roof. It's in the genre of physics
+obstacle-course driving games like Drive Mad, with its own levels, vehicles and look. Every level is a
+short course built around one idea: a jump, a seesaw, a rope bridge, a lift, crumbling blocks, a swing, logs or
+crates. The vehicle changes from level to level, and each one handles differently.
+
+### Playing
+
+* **Keyboard:** → (or D, ↑, W) gas · ← (or A, ↓, S) back, which brakes and then reverses. In the air, gas
+  tips the nose up and back tips it down. R restarts, P pauses, M opens the level menu.
+* **Touch:** tap to start, tap a level. Hold the right side of the screen for gas and the left side for back.
+  The GAS and BACK pedals appear once you touch the stage. The buttons at the top right restart the level and
+  open the menu.
+* You crash if the roof or the driver's head touches the ground. Driving off the course also ends the run, and
+  the level restarts a moment later.
+* Crates smash when you hit them fast enough; slower, you just shove them. Lifts wait for you to drive on.
+  Crumbling blocks fall half a second after you touch them.
+* Levels unlock one by one, and the menu shows your best time on each. **U** on the level menu unlocks them all.
+
+| # | Level | World | Vehicle | |
+|---|---|---|---|---|
+| 1 | First Gear | meadow | Pebble (hatchback) | hills and a small kicker |
+| 2 | Hop Skip | meadow | Pickup | two gap jumps and a stair climb |
+| 3 | Seesaw | meadow | Buggy | two seesaws over pits |
+| 4 | Crate Escape | meadow | Pebble | crate walls to smash through, then a jump |
+| 5 | Dune Hopper | desert | Buggy | dunes and a canyon jump |
+| 6 | Rope Bridge | desert | Pebble | two rope bridges, one going downhill |
+| 7 | Rock Crawl | desert | Rover | boulders and steep hills |
+| 8 | Mesa Lift | desert | Tractor | a lift up a cliff, then the descent |
+| 9 | Ice Rink | snow | Pickup | icy slopes with almost no grip |
+| 10 | Log Jam | snow | Stomper (monster truck) | logs bedded in the ground, a big hill |
+| 11 | Crumble | snow | Buggy | blocks that drop out from under you |
+| 12 | Long Haul | snow | Bus | gaps narrower than its wheelbase |
+| 13 | Swing Set | night | Pebble | platforms hanging on ropes |
+| 14 | Going Up | night | Rover | a lift up, a lift down |
+| 15 | Scoot | night | Scooter | a tippy two-wheeler over bumps and a jump |
+| 16 | Grand Tour | night | Stomper | a bridge, a seesaw, a big jump and a crate pile |
+
+The pickup is the truck costume from the "Alpha physics engine test" project (the same one Nobe uses), and the
+engine sound is Nobe's inline-5 recording. Everything else (vehicles, scenery, sounds, levels) is generated
+by the tools in `games/rattle/tools/`.
+
+### The physics (`games/rattle/physics.js`)
+
+A rigid-body engine in the position-based (XPBD) style, written in the scratch.js dialect so the game
+compiles it and the Node tools can run the very same file.
+
+* **Bodies:** circles, boxes, and compound bodies (a vehicle's chassis is a set of circles, some of them
+  marked as its roof or head). Each frame has four substeps. Each substep:
+  1. moves the bodies;
+  2. pulls hinges and suspension back into line;
+  3. pushes bodies out of whatever they overlap;
+  4. reads the velocities back from how far everything moved.
+
+  Angles are in degrees, so they map straight onto Scratch's `sin` and `cos` blocks.
+* **Contacts** have Coulomb friction. A contact point isn't allowed to slide during a substep, up to the
+  friction coefficient times the push.
+  * After that, a velocity pass cancels any separating speed the push created. Without it, a light crate
+    squeezed between a wheel and the ground would shoot into the air.
+  * Box against box uses separating axes; box corners are rounded.
+* **Wheels** are real bodies on a sprung, damped suspension axis with bump stops. The motor drives each
+  wheel's spin relative to the chassis.
+  * Traction isn't scripted. The spinning tyre's contact point wants to slide, and friction pushes the car
+    forward.
+  * The motor's reaction torque gives wheelies, and the air control tips the vehicle in mid-air.
+* **Hinges, ropes and movers:**
+  * Hinges are pin joints; a second pass runs near the vehicle, where a bridge carries the load. Ropes
+    only pull.
+  * Scripted movers: lifts wait until something touches them, ride up, wait, and come back.
+  * Crumbling blocks turn dynamic after a delay. Fast-moving crates shatter.
+* **Keeping it cheap in Scratch:**
+  * The level's segments are bucketed into 32-px columns. Each frame, the vehicle gathers the nearby
+    segments once, and each collision circle filters that short list.
+  * A sweep-and-prune broad phase finds body pairs.
+  * Anything that has come to rest falls asleep. A hinged group (bridge, seesaw, swing) sleeps and wakes as
+    one.
+  * Levels are pre-settled by the generator, so everything starts asleep and costs nothing until you get
+    close.
+
+### Levels and drawing
+
+* **Building levels:** `tools/levels.js` describes each level with a small builder (`tools/builder.js`):
+  ground paths with hills, kickers, landings and dips, plus boulders, ramps, crates, seesaws, bridges, lifts,
+  swings, logs, crumbling blocks and scenery.
+* **The generator** (`tools/gen-assets.js`):
+  * fixes polygon windings;
+  * writes the collision segments and column buckets;
+  * settles the loose objects with the real physics;
+  * draws each level into 480×360 SVG terrain tiles: soil, surface stripe, outline, texture, trees, signs,
+    flags. Tiles that are solid ground share one costume, and empty ones are skipped.
+* **Drawing a frame:** one hidden sprite stamps everything in painter's order:
+  1. two parallax layers over the sky backdrop;
+  2. at most four terrain tiles;
+  3. crates and planks;
+  4. ropes and suspension struts (pen);
+  5. the chassis and wheels;
+  6. dust and splinters;
+  7. the HUD.
+
+  That's about 30 draw calls per frame.
+* **Fencing:** Scratch "fences" sprites so they can't leave the stage, which would shift stamps near the
+  edge. So the sprite moves while wearing a huge transparent costume, then switches to the real costume and
+  stamps.
+
+### Testing and performance
+
+* `games/rattle/tools/validate.mjs` drives every level in Node, using the game's own physics and data and a
+  simple autopilot (hold gas, level out in the air, ease off in a wheelie). All 16 levels are cleared.
+* `test/sim-rattle.mjs` plays the compiled project in the **official Scratch VM**. The same autopilot clears
+  every level there too, and finish times match the Node runs within a few frames.
+* Block executions per frame (official VM, while driving):
+
+  | Level type | Blocks per frame |
+  |---|---|
+  | plain levels | about 15,000 |
+  | crate levels | about 21,000 |
+  | swings | about 24,000 |
+  | while crossing a rope bridge | about 39,000 |
+
+* In the official player (a test container that draws WebGL in software), every level holds a locked
+  30 FPS. With Chromium's CPU throttled 4×, plain levels get about 18 FPS (the same as Nobe's 2D view) and the heaviest
+  (the rope bridges) about 14.
+
+### Rebuild and test
+
+```sh
+npm run build:rattle                                  # assets + data, then dist/RattleRun.sb3
+node games/rattle/tools/validate.mjs all              # autopilot on every level (Node, same physics)
+node games/rattle/tools/validate.mjs 6 --film out.png # filmstrip of a level
+AUTO=1 node test/sim-rattle.mjs dist/RattleRun.sb3 "level:6@2" 600   # in the official Scratch VM
+node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-330" 340   # touch only
+```
+
 ## CLAWD profile picture
 
 <img src="assets/avatar/clawd-avatar.png" width="160" alt="CLAWD avatar">
@@ -428,6 +579,7 @@ src/assets.js, zip.js   costumes/sounds and the .sb3 zip writer
 test/                   differential, schema, structure, event and error tests
 examples/               hello.js, tree.js
 games/nobe/             the Nobe game (source, generated tables, assets, tools)
+games/rattle/           Rattle Run (game, physics engine, level builder and tools)
 dist/                   compiled .sb3 files
 ```
 
