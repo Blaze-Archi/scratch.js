@@ -269,8 +269,118 @@ class CodeCtx {
       return;
     }
     const stmts = code.body.body.filter((s) => !(s.type === 'ExpressionStatement' && typeof s.directive === 'string'));
+    this.planBiases(code.body);
     this.markTail(stmts);
     this.block(stmts, out);
+  }
+
+  /**
+   * Index bias. Scratch lists start at 1, so `xs[k]` costs an extra `+ 1` block every time it runs.
+   * A local (or a custom block's argument) that is mostly used as a list index can be stored as
+   * k + 1 instead: then `xs[k]` is free, a plain read costs `- 1`, and an assignment (or a call
+   * passing it) costs `+ 1`, often folded away (`const a = ba[i] - 1`, `fill(VP_PTS[s] - 1)`).
+   * Uses are weighted by loop depth and each variable gets the cheaper choice. Counting-loop
+   * counters are planned separately, in countingLoop.
+   */
+  planBiases(body) {
+    const { score, skip } = this.biasScores(body, (d) => d.kind === 'var' && d.level === 'local' && d.owner === this.code && d.type === 'num');
+    for (const [d, sc] of score) if (sc > 0 && !skip.has(d) && !this.bias.has(d)) this.bias.set(d, 1);
+  }
+
+  /** Bias of each argument of user function fn (cached on it): 1 when the function mostly indexes
+   * lists with it, enough to pay for the `+ 1` at the call. */
+  paramBias(fn) {
+    if (fn.paramBias) return fn.paramBias;
+    const bias = new Map();
+    fn.paramBias = bias;
+    if (fn.inline || !fn.body || fn.body.type !== 'BlockStatement') return bias;
+    const ps = new Set(fn.params.filter((q) => q.type === 'num' && !q.assigned && !q.procBool));
+    if (!ps.size) return bias;
+    const { score, skip } = this.biasScores(fn.body, (d) => ps.has(d));
+    for (const [d, sc] of score) if (sc > 1 && !skip.has(d)) bias.set(d, 1);
+    return bias;
+  }
+
+  /** Is argument i of this call passed to a biased custom block argument? */
+  biasedArg(call, i) {
+    if (call.callee.type !== 'Identifier') return false;
+    const r = this.ref(call.callee);
+    if (!(r instanceof Decl) || r.kind !== 'func' || !r.func || r.func.inline) return false;
+    const p = r.func.params[i];
+    return !!p && this.paramBias(r.func).has(p);
+  }
+
+  /** Score each candidate variable: + for every use as a list index, - for every other read or
+   * write that a bias would make cost a block. */
+  biasScores(body, isCandidate) {
+    const score = new Map();
+    const skip = new Set();
+    const candidate = (n) => {
+      if (n.type !== 'Identifier') return null;
+      const d = this.ref(n);
+      return d instanceof Decl && isCandidate(d) ? d : null;
+    };
+    const isList = (n) => {
+      if (n.type !== 'Identifier') return false;
+      const d = this.ref(n);
+      return d instanceof Decl && d.kind === 'list';
+    };
+    const numLit = (n) => n && n.type === 'Literal' && typeof n.value === 'number';
+    const plusMinusConst = (n) => n && n.type === 'BinaryExpression' && (n.operator === '+' || n.operator === '-') && (numLit(n.right) || (n.operator === '+' && numLit(n.left)));
+    const add = (d, v) => score.set(d, (score.get(d) || 0) + v);
+    const visit = (n, parent, grand, depth) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) {
+        n.forEach((x) => visit(x, parent, grand, depth));
+        return;
+      }
+      if (typeof n.type !== 'string') return;
+      const w = 4 ** Math.min(depth, 3);
+      const d = candidate(n);
+      if (d) {
+        if (parent && parent.type === 'VariableDeclarator' && parent.id === n) {
+          // declared without a value, or by a loop that writes it directly: leave it alone
+          if (!parent.init || (grand && (grand.type === 'ForOfStatement' || grand.type === 'ForInStatement'))) skip.add(d);
+          else if (!plusMinusConst(parent.init)) add(d, -w);
+        } else if (parent && parent.type === 'AssignmentExpression' && parent.left === n) {
+          if (parent.operator === '=') {
+            if (!plusMinusConst(parent.right)) add(d, -w);
+          } else if (parent.operator !== '+=' && parent.operator !== '-=') add(d, -w);
+        } else if (parent && parent.type === 'UpdateExpression') {
+          // ++ / -- are the same either way
+        } else if (parent && (parent.type === 'ForOfStatement' || parent.type === 'ForInStatement') && parent.left === n) {
+          skip.add(d);
+        } else if (parent && parent.type === 'MemberExpression' && parent.computed && parent.property === n && isList(parent.object)) {
+          add(d, w); // xs[k]: free when biased
+        } else if (parent && parent.type === 'CallExpression' && parent.arguments.includes(n) && this.biasedArg(parent, parent.arguments.indexOf(n))) {
+          add(d, w); // passed to an argument that is biased itself: free when biased
+        } else if (plusMinusConst(parent)) {
+          // k - 1 as an index is free unbiased; k +/- c elsewhere folds either way
+          if (parent.operator === '-' && parent.left === n && parent.right.value === 1 && grand && grand.type === 'MemberExpression' && grand.computed && grand.property === parent && isList(grand.object)) add(d, -w);
+        } else add(d, -w);
+        return;
+      }
+      let inner = depth;
+      if (n.type === 'ForStatement' || n.type === 'WhileStatement' || n.type === 'DoWhileStatement' || n.type === 'ForOfStatement') inner = depth + 1;
+      if (n.type === 'ForStatement' && n.init && n.init.type === 'VariableDeclaration' && this.planCountingLoop(n)) {
+        // counters of counting loops are biased by countingLoop
+        for (const decl of n.init.declarations) {
+          const dd = this.ref(decl.id);
+          if (dd) skip.add(dd);
+        }
+      }
+      if ((n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') && parent && parent.type === 'CallExpression') inner = depth + 1; // forEach callbacks
+      for (const key of Object.keys(n)) {
+        if (key === 'loc' || key === 'type') continue;
+        const v = n[key];
+        if (!v || typeof v !== 'object') continue;
+        // a loop's init / iterated list run once; its test, update and body run every time
+        const once = (n.type === 'ForStatement' && key === 'init') || (n.type === 'ForOfStatement' && key === 'right');
+        visit(v, n, parent, once ? depth : inner);
+      }
+    };
+    visit(body, null, null, 0);
+    return { score, skip };
   }
 
   markTail(stmts) {
@@ -395,7 +505,8 @@ class CodeCtx {
       }
       if (!d.init) continue;
       const v = this.val(d.init, out);
-      out.push(setVar(this.tl.varFor(decl, this), v));
+      const b = this.bias.get(decl) || 0;
+      out.push(setVar(this.tl.varFor(decl, this), b ? ir.add(v, lit(b)) : v));
     }
   }
 
@@ -950,7 +1061,9 @@ class CodeCtx {
       const local = this.paramLocal.get(d);
       if (local) return Object.assign(varRef(local, d.type), { isInt: d.isInt && d.type === 'num' });
       if (!this.proc || d.owner !== this.code) throw this.err(`'${d.name}' is not available here`, node);
-      return Object.assign(argRef(d.name, !!d.procBool, d.type), { isInt: d.isInt && d.type === 'num' });
+      const arg = Object.assign(argRef(d.name, !!d.procBool, d.type), { isInt: d.isInt && d.type === 'num' });
+      const pb = this.paramBias(this.code).get(d);
+      return pb ? ir.sub(Object.assign(arg, { t: 'num' }), lit(pb)) : arg;
     }
     const v = this.tl.varFor(d, this);
     const ref = Object.assign(varRef(v, d.type), { isInt: d.isInt && d.type === 'num' });
@@ -1433,7 +1546,12 @@ class CodeCtx {
       const p = params[i];
       args.push(p.defaultValue !== undefined ? lit(p.defaultValue) : p.procBool ? lit(false) : lit(''));
     }
-    const finalArgs = args.map((a, i) => (params[i].procBool ? (a.k === 'lit' ? lit(Boolean(a.v)) : this.toCond(a, out)) : a));
+    const pbias = this.paramBias(fn);
+    const finalArgs = args.map((a, i) => {
+      if (params[i].procBool) return a.k === 'lit' ? lit(Boolean(a.v)) : this.toCond(a, out);
+      const b = pbias.get(params[i]);
+      return b ? ir.add(Object.assign({}, a, { t: 'num' }), lit(b)) : a;
+    });
     // Recursive calls: save and restore this function's locals around the call.
     const recursive = this.code.kind === 'func' && fn.sccId === this.code.sccId && fn.recursive;
     let saved = [];

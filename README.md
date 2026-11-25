@@ -43,9 +43,10 @@ wrote dist/tree.sb3 (3.8 KB, 1 sprite(s), 68 blocks)
 <p align="center"><img src="docs/tree.png" width="420" alt="The fractal tree running in Scratch"></p>
 
 The showcase is **[Nobe](#nobe--a-soft-body-driving-game)**, a BeamNG-style soft-body driving game
-written in JavaScript and compiled to `dist/Nobe.sb3` (about 4,100 blocks): a crumpling pickup truck, a real
-inline-5 engine sound with an automatic gearbox, and a desert canyon test track. It runs with a keyboard or
-a touch screen, so it works on phones, tablets and Chromebooks.
+written in JavaScript and compiled to `dist/Nobe.sb3` (about 6,100 blocks): a crumpling pickup truck seen
+through a real-time **3D renderer** made of pen strokes (or the classic 2D side view), a real inline-5
+engine sound with an automatic gearbox, and a desert canyon test track. It runs with a keyboard or a touch
+screen, so it works on phones, tablets and Chromebooks.
 
 ## Quick start
 
@@ -179,6 +180,11 @@ variables first, so this makes every access a little cheaper.
   template strings.
 * `for (let i = a; i < b; i++)` with an unchanging bound becomes a plain `repeat (n)`. If the counter is
   mostly used as a list index, it is stored 1-based so `xs[i]` costs no extra block.
+* The same **index bias** applies to any local variable or custom-block argument that is mostly used as a
+  list index. Scratch lists start at 1, so `xs[k]` normally costs a `+ 1` block every time it runs. A
+  biased variable is stored as k + 1, uses are weighted by loop depth, and each variable gets whichever
+  choice is cheaper. Patterns like `const a = ba[i] - 1; px[a]` or `fill(pts[s] - 1)` then cost nothing at
+  all.
 * Constant folding and algebraic simplification (`(i - 1) + 1` → `i`), plus dead-code removal for
   constant conditions.
 * `Math.*` (radians, like JS: `Math.sin(x)` becomes `sin (x * 57.29…)`), `Math.min/max/sign/trunc/atan2/hypot`.
@@ -235,15 +241,17 @@ These differences from JavaScript are deliberate: the output is honest Scratch.
 `dist/Nobe.sb3`, source in `games/nobe/nobe.js`.
 
 <p align="center">
+  <img src="docs/nobe-3d-chase.png" width="400" alt="3D chase camera at the rail crossing">
+  <img src="docs/nobe-3d-creek.png" width="400" alt="Jumping the creek, seen from the front">
+  <img src="docs/nobe-3d-crash.png" width="400" alt="After the crash test, in 3D">
+  <img src="docs/nobe-3d-hill.png" width="400" alt="Low chase camera on the dirt hill">
+  <img src="docs/nobe-3d-beams.png" width="400" alt="Beam stress view in 3D">
+  <img src="docs/nobe-3d-touch.png" width="400" alt="Touch controls on a phone or tablet">
   <img src="docs/nobe-title.png" width="400" alt="Nobe title card">
-  <img src="docs/nobe-drive.png" width="400" alt="Driving the desert test track">
-  <img src="docs/nobe-jump.png" width="400" alt="Jumping the creek">
-  <img src="docs/nobe-crash.png" width="400" alt="After the crash test">
-  <img src="docs/nobe-beams.png" width="400" alt="Beam stress view">
-  <img src="docs/nobe-touch.png" width="400" alt="Touch controls on a phone or tablet">
+  <img src="docs/nobe-drive.png" width="400" alt="The classic 2D side view">
 </p>
 
-Nobe is a 2D driving game in the spirit of BeamNG.drive. The truck is a mesh of **nodes** (point masses)
+Nobe is a soft-body driving game in the spirit of BeamNG.drive. The truck is a mesh of **nodes** (point masses)
 joined by **beams**. Beams stretch and compress, **bend permanently** past their yield point, and **snap**
 past their breaking point. Hit the crash-test wall at 100+ km/h and the front end folds up, the cab glass
 shatters and broken panels tear off.
@@ -260,6 +268,58 @@ costume, byte for byte (`games/nobe/source/truck-body.svg` and `truck-tire.svg`)
 * Every line, lamp and panel of the costume is pinned to the mesh panel it lies on (barycentric weights),
   so the artwork bends, dents and tears with the physics. The glass is a translucent costume stamped along
   the window line.
+
+### The 3D view
+
+Nobe starts in 3D. **C** (or the **CAM** button) cycles the camera: chase (3/4 from behind), front, high,
+low chase, and the classic **2D** side view. **Q** / **E** orbit the camera, **Z** zooms. The physics is the
+same 2D soft body either way. The renderer only uses the pen and costume stamps, so it runs in the
+official Scratch player with no extensions.
+
+**How it draws**
+
+* **The 2D track is extruded across the screen.** The road is a slab: land to the horizon behind it, the
+  road (lane lines, rail crossing, guardrails), and the earth cross-section at the front, which is the 2D
+  game's look. Every 3D point is a 2D point plus a depth, so a node's camera rotation is computed once and
+  shared by all its depth copies (near side, far side, tyres).
+* **Thick strokes instead of triangles.** The road is one pen stroke per terrain segment, placed along
+  the road's middle and as wide as the road is on screen. The raised land beside it works the same way.
+  Only cliffs get exact quads. Flat land is a single stamp that hazes toward the horizon. The creek is a
+  channel of strokes running along z to the horizon.
+* **The truck.** The truck costume's artwork (fills, black lines, lamps, glass) is projected onto its near
+  side. Each outline edge becomes a face across the truck's width: roof, hood, windshield, rear window,
+  tailgate with tail lamps, front with headlamps and the orange bumper. Faces are shaded by the sun and
+  culled with a 2D cross product. They are sorted by depth (at most 7 of them) and outlined with one
+  chained black stroke. The tyres are the original costume, pre-squashed for the viewing angle with the
+  spin baked in (36 costumes). Dents, torn-off panels and the beam view all work in 3D.
+* **No general sorting.** The draw order falls out of the extrusion: sky, land, decorations, road,
+  creek, truck, then the front of the slab. The crash wall goes before or after the truck depending on
+  which side the camera is on.
+* **Level of detail.** The land uses a coarser outline (2 px) than the road (0.5 px). Split points, which
+  let perspective taper long straight roads, are dropped far from the camera. Decorations sit in three
+  depth rows, and the far rows are the first thing the adaptive quality drops.
+
+**Efficiency.** Everything was measured as block executions per frame while driving, in the official VM:
+
+| | 2D view | 3D view |
+|---|---|---|
+| first working version | 35,700 | 70,100 |
+| now | 33,300 | 50,000 |
+| of which physics | 21,000 | 21,000 |
+| pen draw calls (lines + dots + stamps) | about 190 | about 400 |
+
+* **Land and terrain:**
+  * flat land as one stamp;
+  * separate land and road vertex sets;
+  * one projection pass that keeps only the road and draws the land straight away;
+  * world-space steep tests, so exact quads are only used on cliffs.
+* **Strokes:** chained polylines everywhere (each `pen down` draws an extra dot); the truck's black edges
+  as one stroke in outline order; guardrails as one zigzag stroke.
+* **Truck:** lamp rectangles as single fat strokes (this helps the 2D view too); underside faces skipped
+  while the truck is upright and the camera is above it.
+* **Physics:** a snapped beam keeps zero stiffness instead of being tested every substep (both views).
+* **Compiler:** the index bias described above, plus folding `x + (y - 1) + 1` into `x + y`. Both help any
+  scratch.js project, not just Nobe.
 
 ### The engine sound
 
@@ -289,14 +349,16 @@ no gaps, the main harmonic followed the simulated RPM through every shift, and i
 ### Controls
 
 **Keyboard:** ↑/W throttle · ↓/S brake, then reverse · ←/→ lean in the air · Space handbrake · H horn ·
-R reset at the last checkpoint · B beam-stress view · X crash test · Z zoom · M mute · P pause and help.
+R reset at the last checkpoint · B beam-stress view · X crash test · C camera (3D views and 2D) ·
+Q/E orbit the 3D camera · Z zoom · M mute · P pause and help.
 
 **Touch (phones, tablets, touch-screen Chromebooks):** tap the title card to start. On-screen controls
 appear as soon as you touch the stage, and they hide again when a keyboard key is pressed.
 
 * Hold the big **GAS** and **BRAKE** pedals to drive. Scratch only follows one finger, so when the truck is
   high in the air the pedals also tilt it: GAS lifts the nose, BRAKE drops it.
-* Buttons on the right: **RESET**, **BEAMS**, **CRASH** (crash test), **HORN** (hold) and **HELP**.
+* Buttons on the right: **RESET**, **BEAMS**, **CRASH** (crash test), **CAM** (camera), **HORN** (hold)
+  and **HELP**.
 * If the truck ends up stuck on its roof, the game flashes **TAP RESET** (or **PRESS R**).
 
 ### The track and the look
@@ -317,12 +379,15 @@ appear as soon as you touch the stage, and they hide again when a keyboard key i
 ### Performance (Chromebooks)
 
 * Each frame is one "run without screen refresh" custom block. Physics uses three substeps per frame.
-* Measured in the official player:
-  * 30 FPS at full detail.
-  * With Chromium's CPU throttled 4×, about 20 FPS. The previous, simpler Nobe got about 24 FPS there.
-* If the frame rate drops, the game first drops the vignette, particles and small plants, then a physics
-  substep, then the far scenery. It climbs back when there is time to spare.
-* Cheap tricks that keep it light:
+* Measured in the official player, in a test container that draws WebGL in software (slower than a real
+  Chromebook's GPU):
+  * Both views hold a locked 30 FPS at full detail.
+  * With Chromium's CPU throttled 4×, the 2D view gets about 18 FPS and the 3D view about 11. In both,
+    the adaptive quality has stepped all the way down by then.
+* If the frame rate drops, the game first drops the vignette, particles and small plants (in 3D also the
+  far decorations, the raised land and the guardrails), then a physics substep, then the far scenery. It
+  climbs back when there is time to spare.
+* Cheap tricks that keep it light (the 3D ones are in [The 3D view](#the-3d-view)):
   * the terrain outline is pre-simplified, so a flat road is one stroke;
   * the earth under it is a single stamp;
   * truck outlines and seams are chained polylines;

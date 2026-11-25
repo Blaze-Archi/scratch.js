@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VEHICLES, BEAM_TYPES, SCALE } from './vehicles.js';
-import { buildWorld, MATERIALS } from './world.js';
+import { buildWorld, MATERIALS, Z3, RAIL, CREEK, LANDING, KICKER } from './world.js';
 import { buildArt, svg } from './art.js';
 import { FONT, label, textWidth } from './font.js';
 import { buildEngineLayers } from './engine-audio.js';
@@ -29,6 +29,7 @@ fs.mkdirSync(GEN, { recursive: true });
 const r1 = (v) => Math.round(v * 10) / 10;
 const write = (name, data) => fs.writeFileSync(path.join(ASSETS, name), data);
 const hex = (c) => parseInt(c.replace('#', ''), 16);
+const BODY_HEX = '#464646'; // the truck's paint (3D faces use it too)
 const art = buildArt();
 
 // ------------------------------------------------------------------ costumes of the Nobe sprite
@@ -51,6 +52,23 @@ for (const [name, s] of Object.entries(art.structs)) add(name, `struct-${name}.s
 for (const [name, [w, h, body]] of Object.entries(art.props)) add(name, `prop-${name}.svg`, svg(w, h, body), [w / 2, h]);
 // The tyre is the original costume, byte for byte. Its outer radius is 20.68 px at 100% size.
 add('wheel', 'wheel.svg', fs.readFileSync(path.join(SOURCE, 'truck-tire.svg')), [20.68417, 20.68417]);
+// 3D view: the same tyre seen at an angle. Scratch can't squash a costume, so the squash is baked
+// in: costume x is the axle, so the game points it along the axle on screen. The hub has four
+// spokes, so six spin steps of 15 degrees cover every angle.
+const W3_SQUASH = [1, 0.86, 0.72, 0.58, 0.44, 0.3];
+const W3_SPIN = 6;
+const TYRE_C = 20.68417;
+const tyreBody = fs.readFileSync(path.join(SOURCE, 'truck-tire.svg'), 'utf8').replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
+const W3_FIRST = costumes.length + 1;
+W3_SQUASH.forEach((s, si) => {
+  for (let a = 0; a < W3_SPIN; a++) {
+    add(`w3_${si}_${a}`, `w3-${si}-${a}.svg`, svg(41.36834, 41.36834, `<g transform="translate(${TYRE_C} ${TYRE_C}) scale(${s} 1) rotate(${-a * 15}) translate(${-TYRE_C} ${-TYRE_C})">${tyreBody}</g>`), [TYRE_C, TYRE_C]);
+  }
+});
+const W3_TREAD = costumes.length + 1;
+W3_SQUASH.forEach((s, si) => {
+  add(`w3t_${si}`, `w3t-${si}.svg`, svg(41.36834, 41.36834, `<ellipse cx="${TYRE_C}" cy="${TYRE_C}" rx="${r1(TYRE_C * s)}" ry="${TYRE_C}" fill="#161616"/>`), [TYRE_C, TYRE_C]);
+});
 add('glow_w', 'glow-w.svg', art.glow('#fff3cf', 10), [10, 10]);
 add('glow_r', 'glow-r.svg', art.glow('#ff2a1f', 12), [12, 12]);
 add('shadow', 'shadow.svg', art.shadow, [100, 8]);
@@ -60,6 +78,8 @@ add('spark', 'spark.svg', svg(4, 4, '<circle cx="2" cy="2" r="2" fill="#ffd36b"/
 add('vignette', 'vignette.svg', art.vignette, [240, 180]);
 // solid earth under the terrain (top-centre origin): one stamp instead of many fill strokes
 add('earth', 'earth.svg', svg(520, 400, '<rect width="520" height="400" fill="#7a4c2f"/>'), [260, 0]);
+// 3D view: the flat desert floor from the horizon down (hazy far away)
+add('land3d', 'land3d.svg', svg(520, 420, '<rect width="520" height="420" fill="url(#l)"/>', '<linearGradient id="l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6cdb2"/><stop offset="0.12" stop-color="#ddb58c"/><stop offset="0.3" stop-color="#d4a271"/><stop offset="1" stop-color="#d09b66"/></linearGradient>'), [260, 0]);
 add('gauge', 'gauge.svg', art.gauge, [48, 48]);
 add(
   'panel',
@@ -67,7 +87,7 @@ add(
   svg(118, 50, `<rect x="1" y="1" width="116" height="48" rx="8" fill="#0c1014" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/>${label('DAMAGE', 8, 8, 1.2, '#ffb59f', 'rgba(0,0,0,0)')}`),
   [0, 0],
 );
-const hint = 'ARROWS DRIVE  SPACE BRAKE  H HORN  R RESET  X CRASH TEST  P HELP';
+const hint = 'ARROWS DRIVE  SPACE BRAKE  H HORN  R RESET  X CRASH  C CAMERA  P HELP';
 add('hint', 'hint.svg', svg(476, 18, `<rect width="476" height="18" rx="5" fill="#0c1014" fill-opacity="0.55"/>${label(hint, (476 - textWidth(hint, 1.1)) / 2, 5.2, 1.1, '#e8eef5', 'rgba(0,0,0,0)')}`), [238, 9]);
 
 // touch controls (phones, tablets, touch Chromebooks)
@@ -85,6 +105,7 @@ for (const [name, text, color] of [
   ['reset', 'RESET', '#ffffff'],
   ['beams', 'BEAMS', '#b6f5c8'],
   ['crash', 'CRASH', '#ffcc66'],
+  ['cam', 'CAM', '#9fd8ff'],
   ['horn', 'HORN', '#ffd36b'],
   ['help', 'HELP', '#ffffff'],
 ]) {
@@ -136,12 +157,13 @@ const controls = [
   ['LEFT RIGHT', 'LEAN IN THE AIR'],
   ['SPACE  H', 'HANDBRAKE  HORN'],
   ['R  B  X', 'RESET  BEAMS  CRASH TEST'],
+  ['C  Q E', '3D / 2D CAMERA  ORBIT'],
   ['Z  M  P', 'ZOOM  MUTE  PAUSE'],
   ['TOUCH', 'HOLD THE GAS / BRAKE PEDALS'],
 ];
 let ctl = '';
 controls.forEach(([k, v], i) => {
-  const y = 196 + i * 13;
+  const y = 193 + i * 12;
   ctl += label(k, 106, y, 1.4, '#ffb070') + label(v, 200, y, 1.4, '#ffffff');
 });
 const sub = 'SOFT-BODY DRIVING';
@@ -239,11 +261,22 @@ wsrc += scalar('DECO_COUNT', world.deco.length);
 wsrc += list('DECO_X', world.deco.map((d) => d.x)) + list('DECO_Y', world.deco.map((d) => d.y)) + list('DECO_C', world.deco.map((d) => d.costume));
 wsrc += list('CHECKPOINTS', world.checkpoints);
 wsrc += scalar('CRASH_START', world.crashStart) + scalar('WORLD_END', world.end);
+// 3D view: land heights, render vertices, depth rows of decorations, rails along the road
+wsrc += list('TLY', world.tly) + list('RY', world.ry);
+wsrc += scalar('RAIL_X', RAIL) + scalar('CREEK_X0', CREEK.x0) + scalar('CREEK_X1', CREEK.x1) + scalar('CREEK_WATER', CREEK.water) + scalar('CREEK_BOTTOM', CREEK.bottom) + scalar('CREEK_FAR_BANK', LANDING.top) + scalar('CREEK_NEAR_BANK', KICKER.top);
+wsrc += scalar('RV_COUNT', world.rv.length) + list('RV_K', world.rv) + list('RV_KEY', world.rvKey) + list('RV_LAND', world.rvLand) + list('RV_RQ', world.rvRoadQuad) + list('RV_LQ', world.rvLandQuad);
+wsrc += scalar('D3_COUNT', world.d3.length);
+wsrc += list('D3_X', world.d3.map((d) => d.x)) + list('D3_Y', world.d3.map((d) => d.y)) + list('D3_Z', world.d3.map((d) => d.z));
+wsrc += list('D3_C', world.d3.map((d) => d.costume));
+wsrc += list('D3_ROW0', [0, 1, 2, 3].map((r) => { const i = world.d3.findIndex((d) => d.row >= r); return i < 0 ? world.d3.length : i; }));
+wsrc += scalar('RUN_COUNT', world.runs.length);
+wsrc += list('RUN_X0', world.runs.map((r) => r[0])) + list('RUN_X1', world.runs.map((r) => r[1])) + list('RUN_Z', world.runs.map((r) => r[2])) + list('RUN_KIND', world.runs.map((r) => r[3]));
+for (const [k, v] of Object.entries(Z3)) wsrc += scalar(`Z3_${k.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`, v);
 fs.writeFileSync(path.join(GEN, 'world.js'), wsrc);
 
 // ------------------------------------------------------------------ vehicles
 const LIGHTS = { '!head': -1, '!amber': -2, '!tail': -3, '!reverse': -4 };
-const LAYER = { under: 0, paint: 1, body: 2, over: 3 };
+const LAYER = { under: 0, paint: 1, glass: 2, body: 3, over: 4 };
 const V = {};
 const tables = {};
 const push = (name, v) => (tables[name] = tables[name] || []).push(v);
@@ -367,7 +400,7 @@ VEHICLES.forEach((v, vi) => {
     const pts = part.fill || part.stroke || [part.dot];
     const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
     const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
-    const parent = layer === 2 ? triOf([cx, cy]) + 1 : 0;
+    const parent = layer === LAYER.body || layer === LAYER.glass ? triOf([cx, cy]) + 1 : 0;
     if (part.fill) {
       const idx = part.fill.map(point);
       for (let i = 1; i < idx.length - 1; i++) paths.push({ layer, order: order++, kind: 0, pts: [idx[0], idx[i], idx[i + 1]], col: colour(part.col), size: 0, parent, closed: 0 });
@@ -409,9 +442,10 @@ VEHICLES.forEach((v, vi) => {
   vlist('ancs', anchors.length);
   vlist('path0', (tables.VP_START || []).length);
   vlist('paths', paths.length);
-  vlist('layerPaint', layerStart(1));
-  vlist('layerBody', layerStart(2));
-  vlist('layerOver', layerStart(3));
+  vlist('layerPaint', layerStart(LAYER.paint));
+  vlist('layerGlass', layerStart(LAYER.glass));
+  vlist('layerBody', layerStart(LAYER.body));
+  vlist('layerOver', layerStart(LAYER.over));
   vlist('wheel0', (tables.VW_NODE || []).length);
   vlist('wheels', v.wheels.length);
   vlist('power', v.power);
@@ -505,6 +539,43 @@ VEHICLES.forEach((v, vi) => {
     push('VW_R', w.r);
     push('VW_DRIVE', w.drive ? 1 : 0);
   }
+  // 3D view: one face per outline edge (the side view extruded across the width), with a base
+  // colour and brightness (the game shades it by how it faces the sun), the panel it belongs to,
+  // and painted details (lamps) on some faces
+  const RIM = { body: [0, BODY_HEX], glass: [1, '#8fa3b2'], bed: [2, '#2a2a2a'], front: [3, '#262626'], rear: [4, BODY_HEX], under: [5, '#1c1c1c'] };
+  const ol = [...v.outline, v.outline[0]];
+  const edgeIndex = new Map();
+  vlist('rim0', (tables.VO_A || []).length);
+  vlist('rims', ol.length - 1);
+  for (let i = 0; i < ol.length - 1; i++) {
+    const a = ol[i];
+    const b = ol[i + 1];
+    const [kind, col] = RIM[v.rim[`${a}-${b}`] || 'under'];
+    const c = hex(col);
+    edgeIndex.set(`${a}-${b}`, i);
+    push('VO_A', a + 1);
+    push('VO_B', b + 1);
+    push('VO_KIND', kind);
+    push('VO_COL', c);
+    push('VO_BRI', Math.round((Math.max(c >> 16, (c >> 8) & 255, c & 255) / 255) * 1000) / 10);
+    push('VO_PAR', tri.findIndex((t) => t.includes(a) && t.includes(b)) + 1);
+    push('VO_RLEN', Math.hypot(nodes[b][0] - nodes[a][0], nodes[b][1] - nodes[a][1]));
+    // faces whose outward normal points down at rest (wheel arches, rocker): never seen from above
+    // while the truck is upright, so the game skips their test then. (Outline is clockwise: the
+    // outward normal of edge (dx, dy) is (-dy, dx).)
+    push('VO_DOWN', nodes[b][0] - nodes[a][0] < -0.3 * Math.hypot(nodes[b][0] - nodes[a][0], nodes[b][1] - nodes[a][1]) ? 1 : 0);
+  }
+  vlist('detail0', (tables.VD_EDGE || []).length);
+  vlist('details', v.details.length);
+  for (const d of v.details) {
+    push('VD_EDGE', edgeIndex.get(d.edge) + 1);
+    push('VD_T0', d.t[0]);
+    push('VD_T1', d.t[1]);
+    push('VD_Z0', d.z[0] * Z3.halfWidth);
+    push('VD_Z1', d.z[1] * Z3.halfWidth);
+    push('VD_SIZE', d.size * SCALE);
+    push('VD_COL', hex(d.col));
+  }
   // damage display: the truck's silhouette in green (the game shifts its hue toward red)
   {
     const sc = 0.4;
@@ -526,7 +597,8 @@ let vsrc = banner;
 vsrc += scalar('VEH_COUNT', VEHICLES.length);
 const vnames = {
   name: 'VEH_NAME', node0: 'VEH_NODE0', nodes: 'VEH_NODES', beam0: 'VEH_BEAM0', beams: 'VEH_BEAMS', rigid: 'VEH_RIGID', tri0: 'VEH_TRI0', tris: 'VEH_TRIS',
-  anc0: 'VEH_ANC0', ancs: 'VEH_ANCS', path0: 'VEH_PATH0', paths: 'VEH_PATHS', layerPaint: 'VEH_LAYER_PAINT', layerBody: 'VEH_LAYER_BODY', layerOver: 'VEH_LAYER_OVER',
+  anc0: 'VEH_ANC0', ancs: 'VEH_ANCS', path0: 'VEH_PATH0', paths: 'VEH_PATHS', layerPaint: 'VEH_LAYER_PAINT', layerGlass: 'VEH_LAYER_GLASS', layerBody: 'VEH_LAYER_BODY', layerOver: 'VEH_LAYER_OVER',
+  rim0: 'VEH_RIM0', rims: 'VEH_RIMS', detail0: 'VEH_DETAIL0', details: 'VEH_DETAILS',
   wheel0: 'VEH_WHEEL0', wheels: 'VEH_WHEELS', power: 'VEH_POWER', brake: 'VEH_BRAKE', grip: 'VEH_GRIP',
   idle: 'VEH_IDLE', redline: 'VEH_REDLINE', stall: 'VEH_STALL', gear0: 'VEH_GEAR0', gears: 'VEH_GEARS', reverse: 'VEH_REVERSE', pitch: 'VEH_PITCH',
   lightHead: 'VEH_LIGHT_HEAD', lightTail: 'VEH_LIGHT_TAIL', glassFrom: 'VEH_GLASS_FROM', glassTo: 'VEH_GLASS_TO', glassAngle: 'VEH_GLASS_ANGLE', scale: 'VEH_SCALE',
@@ -537,5 +609,6 @@ fs.writeFileSync(path.join(GEN, 'vehicles.js'), vsrc);
 
 let csrc = banner + `export const NOBE_COSTUMES = ${JSON.stringify(costumes, null, 0).replace(/},{/g, '},\n  {')};\n`;
 csrc += `export const MATERIAL_NAMES = ${JSON.stringify(MATERIALS)};\n`;
+csrc += `export const W3_FIRST = ${W3_FIRST};\nexport const W3_TREAD = ${W3_TREAD};\nexport const W3_SPIN = ${W3_SPIN};\nexport const W3_LEVELS = ${W3_SQUASH.length};\nexport const W3_SQUASH = ${JSON.stringify(W3_SQUASH)};\n`;
 fs.writeFileSync(path.join(GEN, 'costumes.js'), csrc);
 console.log(`wrote ${costumes.length} costumes, world with ${world.ty.length} terrain samples, ${world.boxes.length} boxes, ${structs.length} structures, ${world.deco.length} decorations`);

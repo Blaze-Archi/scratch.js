@@ -92,6 +92,18 @@ export function litText(v) {
 
 const numeric = (e) => e.t === 'num';
 
+/** Split a sum into (rest, constant): x + (y - 1) -> [x + y, -1]. Only looks through additions. */
+function splitConst(e) {
+  if (isOp(e, 'operator_add') && isNumLit(e.inputs.NUM2)) return [e.inputs.NUM1, e.inputs.NUM2.v];
+  if (isOp(e, 'operator_subtract') && isNumLit(e.inputs.NUM2)) return [e.inputs.NUM1, -e.inputs.NUM2.v];
+  if (isOp(e, 'operator_add')) {
+    const [x, cx] = splitConst(e.inputs.NUM1);
+    const [y, cy] = splitConst(e.inputs.NUM2);
+    if (cx !== 0 || cy !== 0) return [rawBin('operator_add', x, y), cx + cy];
+  }
+  return [e, 0];
+}
+
 export function add(a, b) {
   if (isNumLit(a) && isNumLit(b)) return lit(a.v + b.v);
   if (isNumLit(b) && b.v === 0 && numeric(a)) return a;
@@ -100,6 +112,11 @@ export function add(a, b) {
   if (isNumLit(b)) {
     if (isOp(a, 'operator_add') && isNumLit(a.inputs.NUM2)) return add(a.inputs.NUM1, lit(a.inputs.NUM2.v + b.v));
     if (isOp(a, 'operator_subtract') && isNumLit(a.inputs.NUM2)) return add(a.inputs.NUM1, lit(b.v - a.inputs.NUM2.v));
+    if (isOp(a, 'operator_add')) {
+      // (x + (y - 1)) + 1  ->  x + y
+      const [rest, c] = splitConst(a);
+      if (c !== 0) return add(rest, lit(c + b.v));
+    }
     if (b.v < 0) return rawBin('operator_subtract', a, lit(-b.v));
   }
   if (isOp(b, 'operator_subtract') && isNumLit(b.inputs.NUM1) && b.inputs.NUM1.v === 0) {
@@ -114,6 +131,10 @@ export function sub(a, b) {
   if (isNumLit(b)) {
     if (isOp(a, 'operator_add') && isNumLit(a.inputs.NUM2)) return add(a.inputs.NUM1, lit(a.inputs.NUM2.v - b.v));
     if (isOp(a, 'operator_subtract') && isNumLit(a.inputs.NUM2)) return sub(a.inputs.NUM1, lit(a.inputs.NUM2.v + b.v));
+    if (isOp(a, 'operator_add')) {
+      const [rest, c] = splitConst(a);
+      if (c !== 0) return add(rest, lit(c - b.v));
+    }
     if (b.v < 0) return rawBin('operator_add', a, lit(-b.v));
   }
   if (isOp(b, 'operator_subtract') && isNumLit(b.inputs.NUM1) && b.inputs.NUM1.v === 0) {

@@ -21,6 +21,10 @@ export const LANDING = { x0: 2800, x1: 3400, top: 36 };
 export const MOGULS = [3560, 3700, 3840];
 export const HILL = { x0: 3950, x1: 4950, top: 120 };
 export const WASH = { x0: 4950, x1: 5450, depth: 40 };
+// 3D view depths (z toward the viewer): far edge of the land, far edge of the road, the centre
+// line, the near edge line, and the front of the slab (the earth cross-section). The truck is
+// centred on z = 0 in the near lane.
+export const Z3 = { landFar: -560, roadFar: -104, centre: -36, nearLine: 32, front: 40, halfWidth: 24, tyre: 8 };
 // eased ramp: flat at the start, steepest (and straight) at the lip
 const lipCurve = (t) => (3 * t * t - t * t * t) / 2;
 
@@ -41,6 +45,15 @@ export function heightAt(x) {
   if (x < WASH.x1) return -WASH.depth * 0.5 * (1 - Math.cos((2 * Math.PI * (x - WASH.x0)) / (WASH.x1 - WASH.x0))); // dry wash
   if (x < 8240) return 0; // highway / crash runway
   return (x - 8240) * 3; // canyon wall at the end
+}
+
+/** The land beside the road in the 3D view: the natural ground only. Speed humps, the rail
+ * crossing, the wooden kicker and the boulders exist on the road alone. */
+export function landHeightAt(x) {
+  if (x >= 380 && x < TABLE.x0) return 0;
+  if (x >= KICKER.x0 && x < CREEK.x0) return 0;
+  if (x >= LANDING.x1 && x < HILL.x0) return 0;
+  return heightAt(x);
 }
 
 export function materialAt(x) {
@@ -175,5 +188,134 @@ export function buildWorld() {
   const tv = [];
   keep.forEach((on, k) => on && tv.push(k));
 
-  return { x0, step, end, ty, tm, ts, tc, tnx, tny, tv, boxes, structs, deco, checkpoints, crashStart: 7300, ground };
+  // ---------------------------------------------------------------- 3D view
+  // The 2D track is extruded across z (toward the viewer). Road: Z3.roadFar .. Z3.front (the slab's
+  // front face, where the earth cross-section shows). Land beside it: Z3.landFar .. Z3.roadFar.
+  // The canyon walls at both ends rise to 1000+ px for the physics; in 3D they are drawn as
+  // cliffs with a flat top (RY: render heights of the road, TLY: of the land).
+  const CLIFF = 170;
+  const ry = ty.map((h) => Math.min(h, CLIFF));
+  const tly = [];
+  for (let x = x0; x <= end; x += step) tly.push(Math.min(CLIFF, Math.round(landHeightAt(x) * 10) / 10));
+  tly[at(CREEK.x0)] = CREEK.bottom;
+  tly[at(CREEK.x1)] = LANDING.top;
+  // Render vertices: the simplified road outline (0.5 px), the land's own simplified outline
+  // (2 px is plenty for the land beside the road), and split points on long road stretches so
+  // perspective can taper the road between vertices.
+  const landKeep = new Array(tly.length).fill(false);
+  landKeep[0] = true;
+  landKeep[tly.length - 1] = true;
+  for (let k = 1; k < tly.length; k++) if (tm[k] !== tm[k - 1]) landKeep[k] = true;
+  const simplifyLand = (a, b) => {
+    let worst = -1;
+    let at2 = -1;
+    for (let k = a + 1; k < b; k++) {
+      const d = Math.abs(tly[k] - (tly[a] + ((tly[b] - tly[a]) * (k - a)) / (b - a)));
+      if (d > worst) {
+        worst = d;
+        at2 = k;
+      }
+    }
+    if (worst > 2) {
+      landKeep[at2] = true;
+      simplifyLand(a, at2);
+      simplifyLand(at2, b);
+    }
+  };
+  let prevL = 0;
+  for (let k = 1; k < tly.length; k++) {
+    if (landKeep[k]) {
+      simplifyLand(prevL, k);
+      prevL = k;
+    }
+  }
+  const rv = [];
+  const rvKey = []; // road corner: 1 (kept at any distance), split point: 0 (dropped far away), land only: 2
+  let last = -1;
+  for (let k = 0; k < tly.length; k++) {
+    if (!keep[k] && !landKeep[k]) continue;
+    if (last >= 0) {
+      const gap = k - last;
+      const pieces = Math.ceil((gap * step) / 120);
+      for (let p = 1; p < pieces; p++) {
+        rv.push(last + Math.round((gap * p) / pieces));
+        rvKey.push(0);
+      }
+    }
+    rv.push(k);
+    rvKey.push(keep[k] ? 1 : 2);
+    last = k;
+  }
+  // The land band: 1 = a vertex of it, 2 = a vertex on flat land (the band stops: flat land is
+  // a stamp), 0 = not a land vertex (ignored by the land band)
+  const landIdx = rv.map((k, i) => i).filter((i) => landKeep[rv[i]]);
+  const rvLand = rv.map(() => 0);
+  landIdx.forEach((i, j) => {
+    const lo = rv[landIdx[Math.max(0, j - 1)]];
+    const hi = rv[landIdx[Math.min(landIdx.length - 1, j + 1)]];
+    let bumpy = false;
+    for (let q = lo; q <= hi; q++) if (Math.abs(tly[q]) > 0.05) bumpy = true;
+    rvLand[i] = bumpy ? 1 : 2;
+  });
+  // Steep segments (cliffs, creek banks) are drawn as exact quads instead of thick strokes:
+  // flag the segment that ends at each vertex, for the road and for the land band.
+  const steep = (h, a, b) => Math.abs(h[b] - h[a]) > 1.5 * (b - a) * step;
+  // 1 = a steep face (drawn only when it faces the camera), 2 = a floor between two steep faces
+  // (the creek bed: a quad too, so it covers the strokes that end at its banks)
+  const quadFlags = (h, idx) => {
+    const f = rv.map(() => 0);
+    for (let j = 1; j < idx.length; j++) if (steep(h, rv[idx[j - 1]], rv[idx[j]])) f[idx[j]] = 1;
+    // a short run of floor between two steep faces
+    for (let j = 1; j < idx.length; j++) {
+      if (f[idx[j]] !== 1) continue;
+      let e = j + 1;
+      while (e < idx.length && !f[idx[e]] && rv[idx[e]] - rv[idx[j]] < 16) e++;
+      if (e < idx.length && f[idx[e]] === 1) for (let q = j + 1; q < e; q++) f[idx[q]] = 2;
+    }
+    return f;
+  };
+  const rvRoadQuad = quadFlags(ry, rv.map((k, i) => i));
+  const rvLandQuad = quadFlags(tly, landIdx);
+  // 3 = the creek: its own pass draws the whole channel, the bands skip it
+  rv.forEach((k, i) => {
+    const x = x0 + k * step;
+    if (x > CREEK.x0 - step / 2 && x <= CREEK.x1 + step / 2) {
+      rvRoadQuad[i] = 3;
+      if (rvLand[i]) rvLandQuad[i] = 3;
+    }
+  });
+  // decorations in three rows by depth (far first), each sorted by x
+  const d3 = [];
+  let seed3 = 11;
+  const rnd3 = () => ((seed3 = (seed3 * 16807) % 2147483647) / 2147483647);
+  const landY = (x) => {
+    const k = Math.max(0, Math.min(tly.length - 2, Math.floor((x - x0) / step)));
+    return Math.round((tly[k] + ((tly[k + 1] - tly[k]) * (x - (x0 + k * step))) / step) * 10) / 10;
+  };
+  const put3 = (row, x, z, costume) => d3.push({ row, x: Math.round(x), y: landY(x), z: Math.round(z), costume });
+  for (const d of deco) {
+    if (d.costume === 'fence' || d.costume === 'guardrail' || d.costume === 'garage') continue;
+    const sign = d.costume.startsWith('sign') || d.costume === 'marker' || d.costume === 'pole';
+    if (!sign && rnd3() < 0.7) continue;
+    put3(2, d.x, sign ? Z3.roadFar - 26 : Z3.roadFar - 40 - rnd3() * 140, d.costume);
+  }
+  put3(1, -150, -330, 'garage');
+  for (let x = -300; x < 8100; x += 100 + rnd3() * 170) {
+    if (x > CREEK.x0 - 30 && x < CREEK.x1 + 30) continue;
+    const r = rnd3();
+    put3(1, x, -230 - rnd3() * 200, r < 0.45 ? 'juniper' : r < 0.8 ? 'sage' : 'rock_m');
+  }
+  for (let x = -300; x < 8100; x += 160 + rnd3() * 220) {
+    if (x > CREEK.x0 - 30 && x < CREEK.x1 + 30) continue;
+    put3(0, x, -480 - rnd3() * 120, 'juniper');
+  }
+  d3.sort((a, b) => a.row - b.row || a.x - b.x);
+  // long props drawn as 3D rails along the road: [x0, x1, z, kind] (0 guardrail, 1 fence)
+  const runs = [
+    [5880, 8100, Z3.roadFar - 12, 0],
+    [395, 860, Z3.roadFar - 18, 1],
+    [2145, 2310, Z3.roadFar - 18, 1],
+  ];
+
+  return { x0, step, end, ty, tm, ts, tc, tnx, tny, tv, tly, ry, rv, rvKey, rvLand, rvRoadQuad, rvLandQuad, d3, runs, boxes, structs, deco, checkpoints, crashStart: 7300, ground };
 }

@@ -16,6 +16,7 @@
 // to the panel it lies in (barycentric weights), so dents and broken panels carry the
 // details along. Layers: 'under' (before the body), 'body' (default), 'over' (last).
 //   { fill: [points], col }                 convex polygon
+//   { rect: [corner, corner], col }         axis-aligned rectangle (drawn as one fat stroke)
 //   { stroke: [points], col, size, closed } polyline
 //   { dot: point, col, size }
 //   { outline: true, col, size }            the body silhouette (one segment per panel edge)
@@ -99,9 +100,10 @@ const PICKUP = {
   glass: { pts: [[116.77, 41.15], [116.79, 2.5], [182.35, 2.57], [195.35, 16.2], [195.33, 41.2]], col: '#939393', opacity: 0.2621, from: 5, to: 2 },
   skin: [
     // coloured panels
-    { fill: [[2.5, 41], [17.44, 41], [17.44, 70.25], [2.5, 70.25]], col: '#b70000' }, // tail lamp
-    { fill: [[252.27, 41.75], [269.31, 41.75], [269.31, 57.88], [252.27, 57.88]], col: '#bdbdbd' }, // headlamp
-    { fill: [[252.27, 57.88], [269.31, 57.88], [269.33, 70.6], [252.27, 70.6]], col: '#d58600' }, // orange front
+    // (each rectangle is one stroke as wide as the rectangle; its rounded ends sit under black lines)
+    { rect: [[2.5, 41], [17.44, 70.25]], col: '#b70000' }, // tail lamp
+    { rect: [[252.27, 41.75], [269.31, 57.88]], col: '#bdbdbd' }, // headlamp
+    { rect: [[252.27, 57.88], [269.33, 70.6]], col: '#d58600' }, // orange front
     { fill: [[195.34, 16.2], [219.15, 41.3], [195.33, 41.2]], col: '#939393' }, // windshield
     // black 5 px strokes
     { outline: true, col: INK, size: 5 },
@@ -118,9 +120,23 @@ const PICKUP = {
     { stroke: [[10.6, 77.2], [15.4, 70.9]], col: PIPE, size: 4.2 },
     // rear bumper
     { stroke: [[2.901, 71.05], [21.455, 71.05]], col: INK, size: 3.5 },
+    // 3D view only: the cab glass as an opaque tinted fill (2D stamps the see-through costume)
+    { fill: [[116.77, 41.15], [116.79, 2.5], [182.35, 2.57], [195.35, 16.2], [195.33, 41.2]], col: '#8fa3b2', layer: 'glass' },
   ],
   // light sources for glows (costume coordinates): headlamp, tail lamp
   lights: { head: [261, 49.8], tail: [10, 55.6] },
+  // 3D view: the side view is extruded across the truck's width. Each outline edge becomes a
+  // face (roof, hood, windshield ...). Unlisted edges are the dark underside and wheel arches.
+  rim: { '7-6': 'rear', '6-5': 'bed', '5-4': 'glass', '4-3': 'body', '3-2': 'glass', '2-1': 'body', '1-0': 'front' },
+  // painted details on those faces: edge, t along the edge (0..1), z across the truck (-1..1 of
+  // the half width), pen size (costume px), colour
+  details: [
+    { edge: '1-0', t: [0.3, 0.3], z: [-0.88, -0.56], size: 14, col: '#e4e2d2' }, // headlamps
+    { edge: '1-0', t: [0.3, 0.3], z: [0.56, 0.88], size: 14, col: '#e4e2d2' },
+    { edge: '1-0', t: [0.78, 0.78], z: [-0.86, 0.86], size: 12, col: '#d58600' }, // orange front
+    { edge: '7-6', t: [0.14, 0.86], z: [-0.8, -0.8], size: 9, col: '#b70000' }, // tail lamps
+    { edge: '7-6', t: [0.14, 0.86], z: [0.8, 0.8], size: 9, col: '#b70000' },
+  ],
 };
 
 function toLocal(v) {
@@ -130,6 +146,20 @@ function toLocal(v) {
   out.wheels = v.wheels.map((w) => ({ ...w, r: Math.round(w.r * s * 100) / 100 }));
   out.skin = v.skin.map((p) => {
     const q = { ...p };
+    if (p.rect) {
+      const [[x0, y0], [x1, y1]] = p.rect;
+      const w = Math.abs(x1 - x0);
+      const h = Math.abs(y1 - y0);
+      const size = Math.min(w, h);
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      const half = Math.max(0.01, (Math.max(w, h) - size) / 2);
+      const pts = w > h ? [[cx - half, cy], [cx + half, cy]] : [[cx, cy - half], [cx, cy + half]];
+      delete q.rect;
+      q.stroke = pts.map(T);
+      q.size = Math.round(size * s * 100) / 100;
+      return q;
+    }
     if (p.fill) q.fill = p.fill.map(T);
     if (p.stroke) q.stroke = p.stroke.map(T);
     if (p.dot) q.dot = T(p.dot);
