@@ -45,9 +45,8 @@ for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort()) 
     const result = compileFile(full);
     const run = await runProject(result.sb3(), { maxSteps: 200000 });
     assert.ok(run.done, `${file}: scripts did not finish (${run.steps} steps)`);
-    const stage = run.targets.Stage;
     for (const [name, want] of Object.entries(expected.lists)) {
-      const got = stage.lists[name];
+      const got = run.lists[name];
       assert.ok(Array.isArray(got), `${file}: list ${name} missing in Scratch`);
       const mismatch = want.findIndex((v, i) => !same(v, got[i]));
       assert.ok(

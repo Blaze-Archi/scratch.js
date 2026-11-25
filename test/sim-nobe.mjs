@@ -26,7 +26,16 @@ vm.runtime.sequencer.timer = {
 await vm.loadProject(fs.readFileSync(file));
 vm.greenFlag();
 const stage = vm.runtime.getTargetForStage();
-const v = (name) => Object.values(stage.variables).find((x) => x.name === name)?.value;
+// game state lives on the Nobe sprite, shared data on the stage: look everywhere
+const findVar = (name) => {
+  for (const t of vm.runtime.targets) {
+    if (!t.isOriginal) continue;
+    const hit = Object.values(t.variables).find((x) => x.name === name);
+    if (hit) return hit;
+  }
+  return undefined;
+};
+const v = (name) => findVar(name)?.value;
 const keyName = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', space: ' ' };
 const held = new Set();
 let lastFrames = 0;
@@ -37,7 +46,7 @@ for (let f = 0; f < totalFrames; f++) {
       // set a global variable at a frame: set:name:value@frame
       const [spec, at] = s.split('@');
       const [, name, value] = spec.split(':');
-      if (f === Number(at)) Object.values(stage.variables).find((x) => x.name === name).value = Number(value);
+      if (f === Number(at)) findVar(name).value = Number(value);
       continue;
     }
     if (s.startsWith('m:')) {
@@ -62,14 +71,14 @@ for (let f = 0; f < totalFrames; f++) {
   const t0 = performance.now();
   if (process.env.AUTOPILOT) {
     // crude driver: keep the line between the wheel hubs parallel to the ground with the lean keys
-    const L = (n) => Object.values(stage.variables).find((x) => x.name === n).value;
+    const L = (n) => findVar(n).value;
     const X = L('px');
     const Y = L('py');
     const W = L('wn');
     if (W.length >= 2 && X.length) {
       const [a, b] = [W[0] - 1, W[W.length - 1] - 1];
       const ang = Math.atan2(Y[b] - Y[a], X[b] - X[a]);
-      const x0 = -400;
+      const x0 = Number(process.env.T_X0 || -480);
       const ty = L('TY');
       const k = Math.max(0, Math.min(ty.length - 2, Math.floor(((X[a] + X[b]) / 2 - x0) / 20)));
       const slope = Math.atan2(ty[k + 1] - ty[k], 20);
@@ -84,12 +93,19 @@ for (let f = 0; f < totalFrames; f++) {
       }
     }
   }
-  if (process.env.FORCE_SUBSTEPS) { const sv = Object.values(stage.variables).find((x) => x.name === 'substeps'); sv.value = Number(process.env.FORCE_SUBSTEPS); }
+  if (process.env.FORCE_SUBSTEPS) findVar('substeps').value = Number(process.env.FORCE_SUBSTEPS);
   vm.runtime._step();
   busy += performance.now() - t0;
-  if (f % 30 === 0 || f === totalFrames - 1) {
-    const tilt = (() => { const L = Object.values(stage.variables).find((x) => x.name === 'py'); const X = Object.values(stage.variables).find((x) => x.name === 'px'); if (!L || L.value.length < 13) return 0; return Math.atan2(L.value[7] - L.value[2], X.value[7] - X.value[2]) * 57.3; })();
-    log(`f${String(f).padStart(4)} tilt=${tilt.toFixed(0).padStart(4)} x=${Number(v('carX')).toFixed(0).padStart(5)} y=${Number(v('carY')).toFixed(0).padStart(4)} kmh=${String(v('speedKmh')).padStart(3)} dmg=${String(v('damage')).padStart(3)}% beams=${v('beamsAlive')}/${v('beamCount')} sub=${v('substeps')} paused=${v('paused')} touch=${v('touchMode')} veh=${v('vehicle')} beams=${v('beamView')} ms/frame=${(busy / (f + 1)).toFixed(2)}`);
+  const every = Number(process.env.EVERY || 30);
+  if (f % every === 0 || f === totalFrames - 1) {
+    const L = (n) => findVar(n)?.value;
+    const X = L('px') || [];
+    const Y = L('py') || [];
+    const W = L('wn') || [];
+    let tilt = 0;
+    if (W.length >= 2 && X.length) tilt = Math.atan2(Y[W[1] - 1] - Y[W[0] - 1], X[W[1] - 1] - X[W[0] - 1]) * 57.3;
+    const vol = (L('vVol') || []).map((q) => Math.round(Number(q))).join('/');
+    log(`f${String(f).padStart(4)} tilt=${tilt.toFixed(0).padStart(4)} x=${Number(v('carX')).toFixed(0).padStart(5)} y=${Number(v('carY')).toFixed(0).padStart(4)} kmh=${String(v('speedKmh')).padStart(3)} gear=${String(v('gear')).padStart(2)} rpm=${Math.round(Number(v('rpm'))).toString().padStart(4)} load=${Number(v('load')).toFixed(2)} eng=${v('engineOn')} dmg=${String(v('damage')).padStart(3)}% beams=${v('beamsAlive')}/${v('beamCount')} sub=${v('substeps')} vol=${vol} paused=${v('paused')} ms/frame=${(busy / (f + 1)).toFixed(2)}`);
   }
 }
 process.exit(0);

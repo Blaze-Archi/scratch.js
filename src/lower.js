@@ -127,7 +127,7 @@ export class TargetLowering {
   }
 
   varFor(decl, ctx) {
-    if (decl.level === 'global') return this.project.globalVar(decl);
+    if (decl.level === 'global') return this.project.globalVar(decl, this);
     if (decl.level === 'target') {
       const v = this.declVars.get(decl);
       if (!v) throw this.err(`'${decl.name}' belongs to another sprite`, decl.node);

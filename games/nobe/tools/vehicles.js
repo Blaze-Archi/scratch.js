@@ -1,110 +1,145 @@
-// Vehicle definitions for Nobe (car-local coordinates: x forward, y up, 1 unit = 1 px).
-//   nodes:  [x, y, mass]
-//   beams:  [a, b, type]  (triangle edges are added automatically as "body" beams)
-//   tris:   [a, b, c, colour]  colour: 'paint' | 'glass' | 'dark' | 'trim'
-//   lines:  [a, b, penSize, colour]   extra strokes drawn along beams (pillars, roll cages)
+// Vehicle definitions for Nobe. Car-local coordinates: x forward, y up, ground at y = 0,
+// 25 px per metre.
+//
+// The pickup is a 1:1 trace of the truck costume from "Alpha physics engine test"
+// (Sprite2, costume1) and its tyre (costume2): the same outline, colours, 5 px black strokes,
+// tail lamp, headlamp, orange front, tinted cab glass and exhaust. The points below are the
+// costume's own coordinates (271.8 x 83.1 px, y down), scaled into the game by SCALE.
+//
+// Physics mesh
+//   nodes:  [x, y, mass]       (costume coordinates)
+//   tris:   [a, b, c, paint]   body panels (paint = null: structural only, not drawn)
+//   beams:  [a, b, type]       extra beams (frame rails, braces, suspension), or a panel edge's type
 //   wheels: hub node, radius, driven
+//
+// Skin, drawn on top of the mesh in list order and deformed with it: every point is pinned
+// to the panel it lies in (barycentric weights), so dents and broken panels carry the
+// details along. Layers: 'under' (before the body), 'body' (default), 'over' (last).
+//   { fill: [points], col }                 convex polygon
+//   { stroke: [points], col, size, closed } polyline
+//   { dot: point, col, size }
+//   { outline: true, col, size }            the body silhouette (one segment per panel edge)
 const BEAM_TYPES = {
-  body: { k: 0.9, yield: 0.085, break: 0.3, damp: 0.12 },
-  brace: { k: 0.6, yield: 0.12, break: 0.36, damp: 0.12 },
-  susp: { k: 0.24, yield: 0.5, break: 1.2, damp: 0.25 },
+  body: { k: 0.9, yield: 0.13, break: 0.42, damp: 0 },
+  mount: { k: 0.95, yield: 0.24, break: 0.65, damp: 0 }, // frame rails, arches, suspension mounts
+  brace: { k: 0.6, yield: 0.16, break: 0.46, damp: 0 },
+  arm: { k: 0.6, yield: 0.8, break: 1.4, damp: 0.25 },
+  spring: { k: 0.24, yield: 0.6, break: 1.4, damp: 0.34 },
 };
 
-export const VEHICLES = [
-  {
-    name: 'SEDAN',
-    color: 0xd97757,
-    dark: 0x8a3f24,
-    trim: 0xb85c3c,
-    glass: 0xa8d4ec,
-    power: 0.022,
-    maxSpin: 0.42,
-    grip: 0.45,
-    beamTypes: BEAM_TYPES,
-    nodes: [
-      [-47, 10, 1], [-30, 6, 1], [0, 5, 1.2], [30, 6, 1.2], [48, 10, 1.3],
-      [-49, 26, 1], [-25, 29, 1], [22, 29, 1], [50, 24, 1.3],
-      [-17, 46, 0.8], [10, 46, 0.8],
-      [-30, -3, 2.2], [31, -3, 2.2],
-    ],
-    tris: [
-      [0, 1, 5, 'paint'], [1, 6, 5, 'paint'], [1, 2, 6, 'paint'], [2, 7, 6, 'paint'],
-      [2, 3, 7, 'paint'], [3, 8, 7, 'paint'], [3, 4, 8, 'paint'],
-      [6, 7, 10, 'glass'], [6, 10, 9, 'glass'],
-    ],
-    beams: [
-      [0, 2, 'brace'], [2, 4, 'brace'], [5, 7, 'brace'], [6, 8, 'brace'], [9, 7, 'brace'], [1, 3, 'brace'],
-      [11, 0, 'susp'], [11, 1, 'susp'], [11, 2, 'susp'], [11, 6, 'susp'],
-      [12, 2, 'susp'], [12, 3, 'susp'], [12, 4, 'susp'], [12, 7, 'susp'],
-    ],
-    lines: [[6, 9, 5, 'paint'], [9, 10, 5, 'paint'], [10, 7, 5, 'paint']],
-    wheels: [
-      { node: 11, r: 13, drive: true },
-      { node: 12, r: 13, drive: true },
-    ],
-    lightF: 8,
-    lightR: 5,
+export const SCALE = 0.6;
+// costume coordinates of the ground under the tyres and the midpoint between the axles
+const GROUND = 98.7;
+const MIDX = 147.1;
+const T = ([x, y]) => [Math.round((x - MIDX) * SCALE * 1000) / 1000, Math.round((GROUND - y) * SCALE * 1000) / 1000];
+
+const BODY = '#464646';
+const INK = '#000000';
+const PIPE = '#262626';
+
+const PICKUP = {
+  name: 'PICKUP',
+  grip: 0.5,
+  power: 0.0105, // wheel spin added per substep in 1st gear at full torque
+  brake: 0.86,
+  engine: {
+    idle: 760,
+    redline: 6000,
+    stall: 2300, // torque converter: full throttle at a standstill holds this RPM
+    gears: [4.03, 2.36, 1.53, 1.15, 0.85, 0.67],
+    reverse: 3.2,
+    final: 3.73,
+    pitch: 1,
   },
-  {
-    name: 'TRUCK',
-    color: 0x3f7fd1,
-    dark: 0x1d3f70,
-    trim: 0x2f63a6,
-    glass: 0xb5dcf0,
-    power: 0.026,
-    maxSpin: 0.37,
-    grip: 0.5,
-    beamTypes: BEAM_TYPES,
-    nodes: [
-      [-64, 12, 1.2], [-38, 8, 1.2], [-10, 8, 1.3], [18, 8, 1.4], [44, 8, 1.5], [64, 14, 1.5],
-      [-64, 34, 1], [-14, 34, 1.1], [-12, 60, 0.9], [22, 60, 0.9], [34, 34, 1.2], [64, 32, 1.3],
-      [-40, -4, 3], [42, -4, 3],
-    ],
-    tris: [
-      [0, 1, 6, 'paint'], [1, 7, 6, 'trim'], [1, 2, 7, 'paint'], [2, 3, 7, 'paint'],
-      [3, 10, 7, 'paint'], [3, 4, 10, 'paint'], [4, 11, 10, 'paint'], [4, 5, 11, 'paint'],
-      [7, 10, 9, 'glass'], [7, 9, 8, 'glass'],
-    ],
-    beams: [
-      [0, 2, 'brace'], [2, 4, 'brace'], [1, 3, 'brace'], [3, 5, 'brace'], [6, 10, 'brace'], [7, 11, 'brace'], [8, 10, 'brace'],
-      [12, 0, 'susp'], [12, 1, 'susp'], [12, 2, 'susp'], [12, 6, 'susp'],
-      [13, 3, 'susp'], [13, 4, 'susp'], [13, 5, 'susp'], [13, 10, 'susp'],
-    ],
-    lines: [[7, 8, 5, 'paint'], [8, 9, 5, 'paint'], [9, 10, 5, 'paint'], [6, 7, 3, 'dark']],
-    wheels: [
-      { node: 12, r: 16, drive: true },
-      { node: 13, r: 16, drive: true },
-    ],
-    lightF: 11,
-    lightR: 6,
-  },
-  {
-    name: 'BUGGY',
-    color: 0x3daa5c,
-    dark: 0x1f5c30,
-    trim: 0x2f8a49,
-    glass: 0x9fd6b2,
-    power: 0.03,
-    maxSpin: 0.44,
-    grip: 0.55,
-    beamTypes: BEAM_TYPES,
-    nodes: [
-      [-30, 8, 1], [0, 6, 1.2], [30, 8, 1], [-24, 26, 0.8], [16, 22, 0.9],
-      [-14, 46, 0.6], [6, 46, 0.6],
-      [-27, -3, 2], [27, -3, 1.8],
-    ],
-    tris: [[0, 1, 3, 'paint'], [1, 4, 3, 'paint'], [1, 2, 4, 'paint']],
-    beams: [
-      [3, 5, 'brace'], [5, 6, 'brace'], [6, 4, 'brace'], [3, 6, 'brace'], [5, 4, 'brace'], [0, 2, 'brace'],
-      [7, 0, 'susp'], [7, 1, 'susp'], [7, 3, 'susp'],
-      [8, 1, 'susp'], [8, 2, 'susp'], [8, 4, 'susp'],
-    ],
-    lines: [[3, 5, 4, 'dark'], [5, 6, 4, 'dark'], [6, 4, 4, 'dark'], [3, 6, 2, 'dark']],
-    wheels: [
-      { node: 7, r: 15, drive: true },
-      { node: 8, r: 13, drive: true },
-    ],
-    lightF: 2,
-    lightR: 0,
-  },
-];
+  nodes: [
+    [269.35, 70.69, 1.4], // 0 front, bottom
+    [269.31, 41.71, 1.3], // 1 hood, front
+    [219.15, 41.3, 1.2], // 2 windshield base
+    [182.35, 2.57, 0.8], // 3 roof, front
+    [116.79, 2.5, 0.8], // 4 roof, rear
+    [116.75, 41.12, 1.0], // 5 cab back
+    [2.53, 41.0, 0.9], // 6 bed, rear top
+    [2.5, 70.25, 1.1], // 7 rear, bottom
+    [51.3, 70.48, 1.0], // 8 rear arch, rear foot
+    [62.68, 53.47, 1.0], // 9 rear arch, top rear
+    [85.36, 53.58, 1.0], // 10 rear arch, top front
+    [97.7, 70.56, 1.1], // 11 rear arch, front foot
+    [195.36, 70.58, 1.2], // 12 front arch, rear foot
+    [204.76, 52.26, 1.2], // 13 front arch, top rear
+    [232.3, 52.4, 1.3], // 14 front arch, top front
+    [242.58, 70.65, 1.3], // 15 front arch, front foot
+    [146.5, 70.57, 1.3], // 16 rocker, middle
+    [75.1, 78.0, 2.5], // 17 rear hub
+    [219.1, 78.0, 2.5], // 18 front hub
+  ],
+  tris: [
+    [6, 7, 8, BODY], [6, 8, 9, BODY], [6, 9, 5, BODY], [9, 10, 5, BODY], [10, 11, 5, BODY],
+    [5, 11, 16, BODY], [5, 16, 2, BODY], [2, 16, 12, BODY], [2, 12, 13, BODY], [2, 13, 14, BODY],
+    [2, 14, 1, BODY], [1, 14, 15, BODY], [1, 15, 0, BODY],
+    [5, 2, 3, null], [5, 3, 4, null], // cab: see-through glass, drawn as a costume
+  ],
+  // Beams listed here that are also panel edges just change that edge's type.
+  beams: [
+    [8, 11, 'mount'], [12, 15, 'mount'],
+    [8, 9, 'mount'], [9, 10, 'mount'], [10, 11, 'mount'], [12, 13, 'mount'], [13, 14, 'mount'], [14, 15, 'mount'],
+    [9, 5, 'mount'], [10, 5, 'mount'], [13, 2, 'mount'], [14, 2, 'mount'], [11, 16, 'mount'], [16, 12, 'mount'],
+    // cross braces: every fold line is spanned, so panels cannot flip over (mesh inversion)
+    [2, 4, 'brace'], [0, 14, 'brace'], [7, 9, 'brace'], [3, 16, 'brace'],
+    [1, 12, 'brace'], [2, 15, 'brace'], [1, 13, 'brace'], [6, 10, 'brace'], [8, 5, 'brace'],
+    [4, 16, 'brace'], [5, 12, 'brace'], [11, 2, 'brace'],
+    [17, 8, 'arm'], [17, 11, 'arm'], [17, 9, 'spring'], [17, 10, 'spring'],
+    [18, 12, 'arm'], [18, 15, 'arm'], [18, 13, 'spring'], [18, 14, 'spring'],
+  ],
+  wheels: [
+    { node: 17, r: 20.68, drive: true },
+    { node: 18, r: 20.68, drive: true },
+  ],
+  outline: [0, 15, 14, 13, 12, 16, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+  // the cab glass costume: translucent, pinned to the cab back (node 5) along the window line (5 -> 2)
+  glass: { pts: [[116.77, 41.15], [116.79, 2.5], [182.35, 2.57], [195.35, 16.2], [195.33, 41.2]], col: '#939393', opacity: 0.2621, from: 5, to: 2 },
+  skin: [
+    // coloured panels
+    { fill: [[2.5, 41], [17.44, 41], [17.44, 70.25], [2.5, 70.25]], col: '#b70000' }, // tail lamp
+    { fill: [[252.27, 41.75], [269.31, 41.75], [269.31, 57.88], [252.27, 57.88]], col: '#bdbdbd' }, // headlamp
+    { fill: [[252.27, 57.88], [269.31, 57.88], [269.33, 70.6], [252.27, 70.6]], col: '#d58600' }, // orange front
+    { fill: [[195.34, 16.2], [219.15, 41.3], [195.33, 41.2]], col: '#939393' }, // windshield
+    // black 5 px strokes
+    { outline: true, col: INK, size: 5 },
+    { stroke: [[217.08, 41.287], [115.463, 41.179]], col: INK, size: 5 }, // window line
+    { stroke: [[195.331, 40.907], [195.358, 15.592]], col: INK, size: 5 }, // windshield pillar
+    { stroke: [[252.283, 41.803], [252.255, 68.793]], col: INK, size: 5 }, // front lamp edge
+    { stroke: [[267.528, 57.885], [253.712, 57.87]], col: INK, size: 5 }, // lamp / bumper split
+    { stroke: [[17.456, 41.072], [17.427, 68.704]], col: INK, size: 5 }, // tail lamp edge
+    // exhaust
+    { stroke: [[4.72, 76.445], [9.556, 70.9]], col: PIPE, size: 2 },
+    { dot: [8.109, 78.222], col: PIPE, size: 9.756 },
+    { dot: [8.109, 78.222], col: '#6d6d6d', size: 7.756 },
+    { stroke: [[11.859, 79.673], [16.717, 72.014]], col: PIPE, size: 2 },
+    { stroke: [[10.6, 77.2], [15.4, 70.9]], col: PIPE, size: 4.2 },
+    // rear bumper
+    { stroke: [[2.901, 71.05], [21.455, 71.05]], col: INK, size: 3.5 },
+  ],
+  // light sources for glows (costume coordinates): headlamp, tail lamp
+  lights: { head: [261, 49.8], tail: [10, 55.6] },
+};
+
+function toLocal(v) {
+  const s = SCALE;
+  const out = { ...v };
+  out.nodes = v.nodes.map(([x, y, m]) => [...T([x, y]), m]);
+  out.wheels = v.wheels.map((w) => ({ ...w, r: Math.round(w.r * s * 100) / 100 }));
+  out.skin = v.skin.map((p) => {
+    const q = { ...p };
+    if (p.fill) q.fill = p.fill.map(T);
+    if (p.stroke) q.stroke = p.stroke.map(T);
+    if (p.dot) q.dot = T(p.dot);
+    if (p.size) q.size = Math.round(p.size * s * 100) / 100;
+    return q;
+  });
+  out.glass = { ...v.glass, pts: v.glass.pts.map(T) };
+  out.lights = { head: T(v.lights.head), tail: T(v.lights.tail) };
+  return out;
+}
+
+export const VEHICLES = [toLocal(PICKUP)];
+export { BEAM_TYPES };

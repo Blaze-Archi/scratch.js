@@ -17,7 +17,7 @@ test('events: clones, broadcasts and me.*', async () => {
     const r = compileFile(path.join(here, 'vm-only', 'events.js'));
     const run = await runProject(r.sb3());
     assert.ok(run.done);
-    const out = run.targets.Stage.lists.out.map(String);
+    const out = run.lists.out.map(String);
     assert.deepEqual(out, ['34', '15', '-10', '45', '68']);
   } finally {
     console.log = log;

@@ -45,7 +45,15 @@ async function runProject(sb3, opts = {}) {
     }
     targets[t.getName()] = { vars, lists };
   }
-  return { vm, steps, targets, said, done: vm.runtime.threads.length === 0 };
+  // Every variable and list by name, wherever it is stored: a top-level variable that only one
+  // sprite uses is compiled into that sprite.
+  const vars = {};
+  const lists = {};
+  for (const t of Object.values(targets)) {
+    Object.assign(vars, t.vars);
+    Object.assign(lists, t.lists);
+  }
+  return { vm, steps, targets, vars, lists, said, done: vm.runtime.threads.length === 0 };
 }
 
 module.exports = { runProject };

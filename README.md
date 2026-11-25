@@ -42,9 +42,10 @@ wrote dist/tree.sb3 (3.8 KB, 1 sprite(s), 68 blocks)
 
 <p align="center"><img src="docs/tree.png" width="420" alt="The fractal tree running in Scratch"></p>
 
-The showcase is **[Nobe](#nobe--a-soft-body-driving-game)**, a node-and-beam soft-body driving game
-written in JavaScript and compiled to `dist/Nobe.sb3` (about 2,100 blocks). It runs with a keyboard or a
-touch screen, so it works on phones, tablets and Chromebooks.
+The showcase is **[Nobe](#nobe--a-soft-body-driving-game)**, a BeamNG-style soft-body driving game
+written in JavaScript and compiled to `dist/Nobe.sb3` (about 4,100 blocks): a crumpling pickup truck, a real
+inline-5 engine sound with an automatic gearbox, and a desert canyon test track. It runs with a keyboard or
+a touch screen, so it works on phones, tablets and Chromebooks.
 
 ## Quick start
 
@@ -147,6 +148,11 @@ sprite('Player', { costumes: ['assets/cat.svg'], x: 0, y: -100 }, () => {
 Initial values must be constants. Like in Scratch, variables keep their values between green-flag
 clicks, so reset them in a `whenFlagClicked` handler.
 
+A top-level variable or list that only one sprite uses is stored in that sprite instead of the Stage
+(unless the project uses clones, which would each get their own copy). Scratch looks up a sprite's own
+variables first, so this makes every access a little cheaper.
+
+
 ### Functions → custom blocks
 
 * Every function becomes a **custom block** with "run without screen refresh" ticked. Put
@@ -230,65 +236,112 @@ These differences from JavaScript are deliberate: the output is honest Scratch.
 
 <p align="center">
   <img src="docs/nobe-title.png" width="400" alt="Nobe title card">
-  <img src="docs/nobe-drive.png" width="400" alt="Driving over the hills">
+  <img src="docs/nobe-drive.png" width="400" alt="Driving the desert test track">
+  <img src="docs/nobe-jump.png" width="400" alt="Jumping the creek">
   <img src="docs/nobe-crash.png" width="400" alt="After the crash test">
   <img src="docs/nobe-beams.png" width="400" alt="Beam stress view">
   <img src="docs/nobe-touch.png" width="400" alt="Touch controls on a phone or tablet">
 </p>
 
-Nobe is a 2D game inspired by BeamNG-style soft-body physics. Every vehicle is a mesh of **nodes** (point
-masses) joined by **beams**. Beams stretch and compress, **bend permanently** past their yield point, and
-**snap** past their breaking point. When a beam snaps, the body panels attached to it tear away. Crash into the
-concrete wall and the front end crumples.
+Nobe is a 2D driving game in the spirit of BeamNG.drive. The truck is a mesh of **nodes** (point masses)
+joined by **beams**. Beams stretch and compress, **bend permanently** past their yield point, and **snap**
+past their breaking point. Hit the crash-test wall at 100+ km/h and the front end folds up, the cab glass
+shatters and broken panels tear off.
 
-| Vehicle | Nodes | Beams | Body triangles |
-|---|---|---|---|
-| Sedan | 13 | 33 | 9 |
-| Truck | 14 | 36 | 10 |
-| Buggy | 9 | 19 | 3 |
+### The truck
 
-**Keyboard:** ↑/W throttle · ↓/S brake and reverse · ←/→ lean in the air · Space handbrake ·
-R reset at checkpoint · B beam-stress view · X crash test · 1/2/3 vehicle · Z zoom · M mute · H help.
+The pickup is a **1:1 trace of the truck costume from the "Alpha physics engine test" project**: the same
+outline, the same `#464646` body, 5 px black strokes, red tail lamp, grey headlamp over the orange front,
+see-through tinted cab glass, the grey windshield pillar and the exhaust. The tyre is that project's tyre
+costume, byte for byte (`games/nobe/source/truck-body.svg` and `truck-tire.svg`).
+
+* 19 nodes and 53 beams: body panels, a strong ladder frame through the wheel arches, cross braces that keep
+  panels from folding inside out, and a suspension of locating arms and damped springs.
+* Every line, lamp and panel of the costume is pinned to the mesh panel it lies on (barycentric weights),
+  so the artwork bends, dents and tears with the physics. The glass is a translucent costume stamped along
+  the window line.
+
+### The engine sound
+
+The engine is a real **inline-5 recording** (`games/nobe/source/i5-loop.wav`: one seamless 2-second loop,
+66 engine cycles at about 3,950 RPM). `games/nobe/tools/engine-audio.js` turns it into three loops:
+
+* **mid** (3,950 RPM): the recording itself.
+* **low** (1,900 RPM) and **idle** (850 RPM): re-timed with linear prediction and pitch-synchronous overlap-add.
+  * The LPC filter keeps the exhaust's tone.
+  * The firing pulses are spread out to the lower RPM, so idle still sounds like the same engine.
+  * It isn't a slowed-down tape: the tone stays within 1–3 dB of the original. Slowing the sample would
+    have lost 15–30 dB of the high end.
+
+In the game, an **automatic 6-speed gearbox** turns wheel speed into RPM. It has a torque converter that
+flares at launch, load-based shift points, a clunk on every shift, and a rev limiter that bounces in the air.
+
+* The engine voices crossfade between the three loops and pitch them to the exact RPM.
+* Loudness follows load.
+* Each loop restarts just before its end, into a short tail, so there are no gaps.
+
+The other sounds are synthesized by `games/nobe/tools/sfx.js`: starter motor, tyre squeal, body scrape,
+thuds, metal crunches, glass, exhaust pops on lift-off, gear clunks and a two-tone horn.
+
+The sound was checked by recording the official Scratch player's WebAudio output while driving. There were
+no gaps, the main harmonic followed the simulated RPM through every shift, and impacts no longer clip.
+
+### Controls
+
+**Keyboard:** ↑/W throttle · ↓/S brake, then reverse · ←/→ lean in the air · Space handbrake · H horn ·
+R reset at the last checkpoint · B beam-stress view · X crash test · Z zoom · M mute · P pause and help.
 
 **Touch (phones, tablets, touch-screen Chromebooks):** tap the title card to start. On-screen controls
 appear as soon as you touch the stage, and they hide again when a keyboard key is pressed.
 
-* Hold the big **GAS** and **BRAKE** pedals to drive.
-* Scratch only follows one finger, so the pedals also steer the car in the air, Hill Climb style.
-  When the car is more than about 60 px above the ground, GAS lifts the nose and BRAKE drops it.
-  Small hops over bumps don't trigger this.
-* Tap the buttons on the right: **RESET**, **BEAMS**, **CRASH** (crash test), **CAR** (next vehicle) and
-  **HELP**.
-* If the car ends up stuck on its roof, the game flashes **TAP RESET** (or **PRESS R**).
+* Hold the big **GAS** and **BRAKE** pedals to drive. Scratch only follows one finger, so when the truck is
+  high in the air the pedals also tilt it: GAS lifts the nose, BRAKE drops it.
+* Buttons on the right: **RESET**, **BEAMS**, **CRASH** (crash test), **HORN** (hold) and **HELP**.
+* If the truck ends up stuck on its roof, the game flashes **TAP RESET** (or **PRESS R**).
 
-How it works:
+### The track and the look
 
-* **Physics:** Verlet integration and position-based beam constraints with plastic deformation,
-  suspension dampers, and three substeps per frame. Wheels are circles that collide with the terrain
-  segments, with engine torque, braking, grip-limited traction and spin-up.
-* **Rendering:** everything is drawn with the pen. The terrain is three layers. The car body is filled
-  triangles: three fat strokes around each incentre, then an outline. Parallax mountains, trees, props and
-  the pixel-font HUD are stamped costumes.
-* **Built for school Chromebooks and phones:**
-  * Each frame is one "run without screen refresh" custom block, about 2.5 ms in the Scratch VM.
-  * Measured in Chromium, the in-game FPS barely changes under 4× CPU throttling, so the CPU isn't the bottleneck.
-  * Terrain fill uses narrow strokes to keep GPU overdraw low.
-  * If the frame rate drops below 22 FPS, the game automatically lowers its physics substeps.
-* Level: start pad → rolling hills → kicker ramp over a gap → washboard → big hill → dip → crash runway → wall.
-* Engine and crash sounds are synthesized by the build script. The engine pitch follows wheel speed.
+* **Track:** a desert canyon test track. Start lot → road with speed humps → rail crossing → table-top
+  dirt jump → wooden kicker over a creek → boulder moguls → big dirt hill → dry wash → highway crash-test
+  runway → concrete wall. Checkpoints sit along the way.
+  * The jumps are sized for 55–90 km/h: low lips with a straight launch section, and long landing slopes.
+* **Scenery:** a golden-hour sky; hazy mesas and buttes on a far parallax layer; red-rock cliffs with
+  junipers on a nearer one; US-style road signs, fences, guardrails and utility poles.
+  * The ground is drawn in layers: earth, a soil or road-base band, the driving surface seen slightly
+    from above, and a centre line on the asphalt.
+* **Effects:** a soft shadow under the truck, dust and tyre smoke, sparks when the body scrapes, camera
+  shake on impacts, brake-light glow and a vignette.
+* **HUD:** a tachometer with gear and speed readouts, and a damage display whose silhouette turns from
+  green through yellow to red.
 
-Rebuild:
+### Performance (Chromebooks)
+
+* Each frame is one "run without screen refresh" custom block. Physics uses three substeps per frame.
+* Measured in the official player:
+  * 30 FPS at full detail.
+  * With Chromium's CPU throttled 4×, about 20 FPS. The previous, simpler Nobe got about 24 FPS there.
+* If the frame rate drops, the game first drops the vignette, particles and small plants, then a physics
+  substep, then the far scenery. It climbs back when there is time to spare.
+* Cheap tricks that keep it light:
+  * the terrain outline is pre-simplified, so a flat road is one stroke;
+  * the earth under it is a single stamp;
+  * truck outlines and seams are chained polylines;
+  * the sound sprites only talk to the audio engine when a value changes.
+
+### Rebuild and test
 
 ```sh
 node games/nobe/tools/gen-assets.js   # costumes, sounds, terrain and vehicle tables
 node bin/scratchjs.js games/nobe/nobe.js -o dist/Nobe.sb3 --stats
-node test/sim-nobe.mjs dist/Nobe.sb3 "space@3,x@9" 200   # headless crash test in the Scratch VM
-node test/sim-nobe.mjs dist/Nobe.sb3 "m:0:0@3,m:186:-122@10-900" 900   # tap to start, hold the GAS pedal
+node test/sim-nobe.mjs dist/Nobe.sb3 "space@5,x@60,up@61-200" 200   # headless crash test in the Scratch VM
+AUTOPILOT=1 node test/sim-nobe.mjs dist/Nobe.sb3 "space@5,up@40-1500" 1100   # full course
+node test/sim-nobe.mjs dist/Nobe.sb3 "m:0:0@3,m:186:-122@10-600" 600   # tap to start, hold the GAS pedal
 ```
 
-`test/sim-nobe.mjs` plays the game in the official Scratch VM, one frame per step. It can hold keys
-(`up@10-300`), touch the screen at stage coordinates (`m:X:Y@from-to`) and set variables
-(`set:checkpoint:1@8`). With `AUTOPILOT=1` it also drives the lean keys to keep the car level.
+`test/sim-nobe.mjs` plays the game in the official Scratch VM, one frame per step, and logs position,
+speed, gear, RPM, damage and the sound voices. It can hold keys (`up@10-300`), touch the screen at stage
+coordinates (`m:X:Y@from-to`) and set variables (`set:checkpoint:1@8`). With `AUTOPILOT=1` it also uses the
+lean keys to keep the truck level.
 
 ## CLAWD profile picture
 

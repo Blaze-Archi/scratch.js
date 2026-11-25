@@ -29,6 +29,7 @@ class ProjectBuilder {
     this.globalVarNames = new Set();
     this.globalListNames = new Set();
     this.globalVars = new Map();
+    this.globalUsers = new Map(); // global decl -> Set of lowerings that read or write it
     this.broadcasts = new Map();
     this.lowerings = [];
     this.files = new Map();
@@ -38,10 +39,43 @@ class ProjectBuilder {
     return this.lowerings.some((tl) => !tl.target.isStage && (isList ? tl.listNames : tl.names).has(name));
   }
 
-  globalVar(decl) {
+  globalVar(decl, user) {
     const v = this.globalVars.get(decl);
     if (!v) throw new CompileError(`internal: no global for '${decl.name}'`, decl.node);
+    if (user) {
+      let set = this.globalUsers.get(decl);
+      if (!set) this.globalUsers.set(decl, (set = new Set()));
+      set.add(user);
+    }
     return v;
+  }
+
+  /**
+   * A top-level variable or list that only one sprite uses is stored in that sprite instead of the
+   * stage: Scratch looks up a sprite's own variables first, so every access gets cheaper.
+   */
+  localizeGlobals() {
+    // Clones get their own copy of a sprite's variables, so with clones around a global must stay global.
+    const usesClones = (node, seen = new Set()) => {
+      if (!node || typeof node !== 'object' || seen.has(node)) return false;
+      seen.add(node);
+      if (node.op === 'control_create_clone_of' || node.op === 'control_start_as_clone') return true;
+      return Object.values(node).some((child) => usesClones(child, seen));
+    };
+    if (this.lowerings.some((tl) => usesClones([tl.scripts, tl.procDefs]))) return;
+    const stageTl = this.lowerings.find((tl) => tl.target.isStage);
+    const monitored = new Set(this.compiler.monitorCalls.map((m) => m.decl));
+    for (const [decl, v] of this.globalVars) {
+      const users = this.globalUsers.get(decl);
+      if (!users || users.size !== 1 || monitored.has(decl)) continue;
+      const [tl] = users;
+      if (tl.target.isStage) continue;
+      const from = v.isList ? stageTl.lists : stageTl.vars;
+      const i = from.indexOf(v);
+      if (i < 0) continue;
+      from.splice(i, 1);
+      (v.isList ? tl.lists : tl.vars).push(v);
+    }
   }
 
   broadcast(name) {
@@ -134,6 +168,7 @@ class ProjectBuilder {
       }
     }
     for (const tl of this.lowerings) tl.run();
+    this.localizeGlobals();
 
     // Emit blocks.
     const extensions = new Set();
