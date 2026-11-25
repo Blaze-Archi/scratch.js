@@ -1,0 +1,30 @@
+{
+  "name": "scratch.js",
+  "version": "0.1.0",
+  "description": "Compile a JavaScript dialect into Scratch 3 projects (.sb3)",
+  "type": "module",
+  "bin": {
+    "scratchjs": "bin/scratchjs.js"
+  },
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build:nobe": "node bin/scratchjs.js games/nobe/nobe.js -o dist/Nobe.sb3",
+    "build:examples": "node bin/scratchjs.js examples/hello.js -o dist/hello.sb3"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "acorn": "^8.12.0"
+  },
+  "devDependencies": {
+    "@scratch/scratch-storage": "^15.3.0",
+    "@scratch/scratch-vm": "^15.3.0",
+    "scratch-parser": "^6.0.1"
+  },
+  "license": "MIT"
+}
