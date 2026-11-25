@@ -1,0 +1,316 @@
+# scratch.js
+
+**Write JavaScript, get a real Scratch 3 project.** `scratch.js` compiles a (large) subset of
+JavaScript into an `.sb3` file that opens in the official Scratch editor
+([scratch.mit.edu](https://scratch.mit.edu/projects/editor/)) and TurboWarp. The output is ordinary
+Scratch blocks (custom blocks, variables, lists, pen), so people can open the project, read it and remix it.
+
+```js
+// examples/tree.js (the file also sets a night-sky backdrop)
+const ANGLE = 24;
+
+/** Draw one branch and its two sub-branches, then walk back to where we started. */
+function branch(length, depth) {
+  if (depth === 0) return;
+  setPenSize(depth * 1.4);
+  setPenColor(depth > 2 ? rgb(92 + depth * 4, 58 + depth * 2, 34) : rgb(70, 170 + depth * 25, 90));
+  penDown();
+  move(length);
+  turnLeft(ANGLE);
+  branch(length * 0.74, depth - 1);
+  turnRight(ANGLE * 2);
+  branch(length * 0.74, depth - 1);
+  turnLeft(ANGLE);
+  penUp();
+  move(-length);
+}
+
+sprite('Gardener', { visible: false }, () => {
+  whenFlagClicked(() => {
+    eraseAll();
+    goToXY(0, -175);
+    pointInDirection(0);
+    branch(78, 10);
+  });
+});
+```
+
+```
+$ node bin/scratchjs.js examples/tree.js -o dist/tree.sb3
+wrote dist/tree.sb3 (3.8 KB, 1 sprite(s), 68 blocks)
+```
+
+<p align="center"><img src="docs/tree.png" width="420" alt="The fractal tree running in Scratch"></p>
+
+The showcase is **[Nobe](#nobe--a-soft-body-driving-game)**, a node-and-beam soft-body driving game
+written in JavaScript and compiled to `dist/Nobe.sb3` (about 2,100 blocks). It runs with a keyboard or a
+touch screen, so it works on phones, tablets and Chromebooks.
+
+## Quick start
+
+```sh
+npm install                                   # acorn (parser) + dev deps for the tests
+node bin/scratchjs.js examples/hello.js       # -> examples/hello.sb3
+node bin/scratchjs.js game.js -o out/Game.sb3 --stats
+npm test                                      # differential tests in the official Scratch VM
+```
+
+Then open the `.sb3` in Scratch with **File → Load from your computer**.
+
+API:
+
+```js
+import { compile, compileFile } from 'scratch.js';
+const { project, sb3, warnings } = compileFile('game.js'); // project = project.json object
+fs.writeFileSync('game.sb3', sb3());
+```
+
+## How it works
+
+```
+JS source ─► acorn AST ─► binder (scopes, call graph, recursion, effects)
+          ─► type inference (num / str / bool, integer-ness)
+          ─► lowering to a block IR (constant folding, inlining, hoisting)
+          ─► sb3 emitter (compact input format, shadows, menus, mutations)
+          ─► zip (project.json + md5-named assets)
+```
+
+The file format follows the official serializer in `@scratch/scratch-vm`
+(`src/serialization/sb3.js`), and block inputs and shadows follow scratch-gui's toolbox
+(`make-toolbox-xml.js`). Both come from the Scratch Foundation's
+[scratch-editor](https://github.com/scratchfoundation/scratch-editor) packages. (There is no
+"scratch-studio" repository; these are the official editor sources.)
+
+### Tested against real Scratch
+
+* **Differential tests** (`test/differential.test.js`). Every program in `test/programs/` runs twice:
+  once as plain JavaScript in Node, once compiled and run in the **official Scratch VM**. Then every list is
+  compared. The programs cover arithmetic, strings, recursion (fib, Ackermann, Hanoi, mutual recursion),
+  loops with `break`/`continue`, `switch`, sorting (bubble sort, quicksort), binary search, prime sieves
+  and more.
+* **Schema and structure tests** (`test/structure.test.js`). Every output is validated with the official
+  `scratch-parser` sb3 schema. The block graph is also checked: parents and `next` links, variable and list
+  references, procedure calls, and that only hexagonal blocks sit in hexagonal slots.
+* **Event tests** (`test/events.test.js`). Clones, broadcasts and motion run in the VM.
+* **Editor check.** Projects were loaded into the live editor at scratch.mit.edu with Playwright and
+  played there. This caught a real bug: short block ids such as `"of"` collide with scratch-gui's fixed
+  palette ids, so the compiler now emits Scratch-style random-looking ids.
+
+<p align="center"><img src="docs/editor-code.png" width="640" alt="Nobe's compiled main loop in the Scratch editor"></p>
+
+## The language
+
+A program is a JavaScript module containing declarations plus `stage(...)` and `sprite(...)` calls.
+
+```js
+let score = 0;            // global variable (lives on the Stage)
+const best = [];          // global list
+const SPEED = 4;          // compile-time constant, inlined everywhere
+
+function clamp(v, lo, hi) {            // shared function: becomes a custom block in every
+  return Math.max(lo, Math.min(hi, v)); // sprite that uses it (single-return functions are inlined)
+}
+
+stage({ backdrops: ['assets/sky.svg'] }, () => {
+  whenFlagClicked(() => { score = 0; });
+});
+
+sprite('Player', { costumes: ['assets/cat.svg'], x: 0, y: -100 }, () => {
+  let lives = 3;          // "for this sprite only" variable (each clone gets its own copy)
+
+  whenFlagClicked(() => {
+    while (true) {        // non-warp scripts yield once per loop iteration = one frame
+      if (keyPressed('left arrow')) me.x -= SPEED;
+      if (keyPressed('right arrow')) me.x += SPEED;
+    }
+  });
+
+  function hit(damage) {  // custom block "hit %s", run without screen refresh
+    lives -= damage;
+    if (lives <= 0) broadcast('game over');
+  }
+});
+```
+
+### Declarations
+
+| JavaScript | Scratch |
+|---|---|
+| top-level `let x = 1` | Stage variable (initial value stored in the project) |
+| `let x` inside `sprite(...)` | sprite-local variable ("for this sprite only") |
+| `let xs = [1, 2]`, `new Array(n).fill(0)` | list (initial items stored in the project) |
+| `const K = 2 * Math.PI` | compile-time constant, folded and inlined |
+| `const CFG = { speed: 3 }` | compile-time object: `CFG.speed` becomes `3` |
+| `let`/`const` inside a function | sprite variable named `fn.name` (non-reentrant, see recursion) |
+| `import './other.js'` | other modules are merged in, so you can split big projects |
+
+Initial values must be constants. Like in Scratch, variables keep their values between green-flag
+clicks, so reset them in a `whenFlagClicked` handler.
+
+### Functions → custom blocks
+
+* Every function becomes a **custom block** with "run without screen refresh" ticked. Put
+  `"use screen refresh";` as the first statement to turn that off (for animations that use `wait`).
+* `return value` is compiled to `set fn.return to value` + `stop this script`. Calls inside expressions are
+  hoisted, and left-to-right evaluation order is preserved.
+* Functions whose body is a single `return expr` are **inlined** (no custom block at all).
+* **Recursion** works. The compiler finds recursive call cycles and saves and restores the caller's
+  locals on a stack list around each recursive call.
+* Default parameters work. Parameters you reassign are copied into a local first (Scratch arguments are read-only).
+* Boolean parameters become hexagonal `%b` inputs.
+* A `/** JSDoc */` comment above a function or handler becomes a Scratch comment.
+
+### Events
+
+`whenFlagClicked`, `whenKeyPressed(key)`, `whenThisSpriteClicked`, `whenStageClicked`,
+`whenBackdropSwitchesTo(name)`, `whenGreaterThan('timer' | 'loudness', n)`, `whenIReceive(message)`,
+`whenCloneStarts`. Each takes a function as its last argument.
+
+### Statements and expressions
+
+* `if`/`else`, `while`, `do…while`, `for`, `for…of` (lists and strings), `switch`, `break`, `continue`,
+  `return`, `&&`/`||`/`??` (short-circuit, even with side effects), `?:`, `+=` and friends, `++`/`--`,
+  template strings.
+* `for (let i = a; i < b; i++)` with an unchanging bound becomes a plain `repeat (n)`. If the counter is
+  mostly used as a list index, it is stored 1-based so `xs[i]` costs no extra block.
+* Constant folding and algebraic simplification (`(i - 1) + 1` → `i`), plus dead-code removal for
+  constant conditions.
+* `Math.*` (radians, like JS: `Math.sin(x)` becomes `sin (x * 57.29…)`), `Math.min/max/sign/trunc/atan2/hypot`.
+  Degree helpers `sind`, `cosd`, `tand`, `asind`, `acosd`, `atand`, `atan2d` map straight onto Scratch's blocks.
+* Strings: `s.length`, `s[i]`, `s.charAt(i)`, `s.includes(t)`, `String(x)`, `Number(s)`, `parseInt`, `join(a, b, …)`.
+* Lists: `xs[i]`, `xs[i] = v`, `xs.length`, `xs.length = 0`, `push`, `pop`, `shift`, `unshift`, `splice`,
+  `includes`, `indexOf`, `at`, `fill`, `forEach`, and `xs = [ … ]` to refill.
+* Colours: `rgb(r, g, b)` and `rgba(r, g, b, a)` (constant colours become colour-picker values).
+
+### Blocks
+
+| Category | Functions |
+|---|---|
+| Motion | `move`, `turnRight`, `turnLeft`, `goTo('mouse' \| 'random' \| sprite)`, `goToXY`, `glideTo`, `glideToXY`, `pointInDirection`, `pointTowards`, `changeX`, `setX`, `changeY`, `setY`, `ifOnEdgeBounce`, `setRotationStyle`, `xPosition()`, `yPosition()`, `direction()` |
+| Looks | `say(msg[, secs])`, `think(msg[, secs])`, `switchCostume`, `nextCostume`, `switchBackdrop`, `switchBackdropAndWait`, `nextBackdrop`, `changeSize`, `setSize`, `changeEffect(effect, n)`, `setEffect`, `clearEffects`, `show`, `hide`, `goToFront`, `goToBack`, `goForwardLayers`, `goBackwardLayers`, `costumeNumber()`, `costumeName()`, `backdropNumber()`, `backdropName()`, `size()` |
+| Sound | `playSound`, `playSoundUntilDone`, `stopAllSounds`, `changeSoundEffect('pitch' \| 'pan', n)`, `setSoundEffect`, `clearSoundEffects`, `changeVolume`, `setVolume`, `volume()` |
+| Events | `broadcast(msg)`, `broadcastAndWait(msg)` |
+| Control | `wait(secs)`, `waitUntil(cond)`, `repeat(n, () => {…})`, `forever(() => {…})`, `stopAll()`, `stopOtherScripts()`, `createClone([sprite])`, `deleteThisClone()` |
+| Sensing | `touching('mouse' \| 'edge' \| sprite)`, `touchingColor`, `colorTouchingColor`, `distanceTo`, `ask`, `answer()`, `keyPressed(key)`, `mouseDown()`, `mouseX()`, `mouseY()`, `setDragMode`, `loudness()`, `timer()`, `resetTimer()`, `sensingOf(property, sprite)`, `current(unit)`, `daysSince2000()`, `username()` |
+| Pen | `eraseAll`, `stamp`, `penDown`, `penUp`, `setPenColor`, `changePen(param, n)`, `setPen(param, n)`, `changePenSize`, `setPenSize` |
+| Variables | `showVariable(v)`, `hideVariable(v)`, `showList(xs)`, `hideList(xs)`, `monitor(v, { x, y, mode })` (top level) |
+
+`me` gives property-style access to the sprite: `me.x += 5`, `me.direction = 90`, `me.size`, `me.costume`,
+`me.costumeName`, `me.visible = false`, `me.ghost = 50` (any graphic effect), `me.volume`.
+
+### Assets
+
+```js
+sprite('Car', {
+  costumes: ['assets/car.svg', { name: 'wreck', file: 'assets/wreck.png', center: [40, 20] },
+             { name: 'dot', svg: '<svg …>…</svg>' }],
+  sounds: ['assets/engine.wav'],
+  x: 0, y: 0, size: 100, direction: 90, visible: true, rotationStyle: 'left-right', costume: 'wreck',
+}, () => { … });
+```
+
+SVG, PNG and JPG costumes and WAV and MP3 sounds are supported. Assets are stored by MD5, as Scratch does.
+
+### Scratch semantics you inherit
+
+These differences from JavaScript are deliberate: the output is honest Scratch.
+
+* String comparison is case-insensitive (`'A' == 'a'`), and `<`/`>` compare numbers numerically.
+* `%` is Scratch's floored modulo (`-1 % 3 === 2`).
+* Scratch rounds `sin`/`cos` to 10 decimal places.
+* Text and numbers are interchangeable, and `+` concatenates only when one side is known to be a string
+  (the compiler tracks types and warns when it cannot tell).
+* Scripts are threads. Loops in event handlers yield once per iteration (one frame), while functions run
+  to completion. Function locals are shared between clones' threads only if a function yields mid-way.
+* No objects or closures at runtime. Use lists ("structure of arrays") and plain functions.
+
+## Nobe — a soft-body driving game
+
+`dist/Nobe.sb3`, source in `games/nobe/nobe.js`.
+
+<p align="center">
+  <img src="docs/nobe-title.png" width="400" alt="Nobe title card">
+  <img src="docs/nobe-drive.png" width="400" alt="Driving over the hills">
+  <img src="docs/nobe-crash.png" width="400" alt="After the crash test">
+  <img src="docs/nobe-beams.png" width="400" alt="Beam stress view">
+  <img src="docs/nobe-touch.png" width="400" alt="Touch controls on a phone or tablet">
+</p>
+
+Nobe is a 2D game inspired by BeamNG-style soft-body physics. Every vehicle is a mesh of **nodes** (point
+masses) joined by **beams**. Beams stretch and compress, **bend permanently** past their yield point, and
+**snap** past their breaking point. When a beam snaps, the body panels attached to it tear away. Crash into the
+concrete wall and the front end crumples.
+
+| Vehicle | Nodes | Beams | Body triangles |
+|---|---|---|---|
+| Sedan | 13 | 33 | 9 |
+| Truck | 14 | 36 | 10 |
+| Buggy | 9 | 19 | 3 |
+
+**Keyboard:** ↑/W throttle · ↓/S brake and reverse · ←/→ lean in the air · Space handbrake ·
+R reset at checkpoint · B beam-stress view · X crash test · 1/2/3 vehicle · Z zoom · M mute · H help.
+
+**Touch (phones, tablets, touch-screen Chromebooks):** tap the title card to start. On-screen controls
+appear as soon as you touch the stage, and they hide again when a keyboard key is pressed.
+
+* Hold the big **GAS** and **BRAKE** pedals to drive.
+* Scratch only follows one finger, so the pedals also steer the car in the air, Hill Climb style.
+  When the car is more than about 60 px above the ground, GAS lifts the nose and BRAKE drops it.
+  Small hops over bumps don't trigger this.
+* Tap the buttons on the right: **RESET**, **BEAMS**, **CRASH** (crash test), **CAR** (next vehicle) and
+  **HELP**.
+* If the car ends up stuck on its roof, the game flashes **TAP RESET** (or **PRESS R**).
+
+How it works:
+
+* **Physics:** Verlet integration and position-based beam constraints with plastic deformation,
+  suspension dampers, and three substeps per frame. Wheels are circles that collide with the terrain
+  segments, with engine torque, braking, grip-limited traction and spin-up.
+* **Rendering:** everything is drawn with the pen. The terrain is three layers. The car body is filled
+  triangles: three fat strokes around each incentre, then an outline. Parallax mountains, trees, props and
+  the pixel-font HUD are stamped costumes.
+* **Built for school Chromebooks and phones:**
+  * Each frame is one "run without screen refresh" custom block, about 2.5 ms in the Scratch VM.
+  * Measured in Chromium, the in-game FPS barely changes under 4× CPU throttling, so the CPU isn't the bottleneck.
+  * Terrain fill uses narrow strokes to keep GPU overdraw low.
+  * If the frame rate drops below 22 FPS, the game automatically lowers its physics substeps.
+* Level: start pad → rolling hills → kicker ramp over a gap → washboard → big hill → dip → crash runway → wall.
+* Engine and crash sounds are synthesized by the build script. The engine pitch follows wheel speed.
+
+Rebuild:
+
+```sh
+node games/nobe/tools/gen-assets.js   # costumes, sounds, terrain and vehicle tables
+node bin/scratchjs.js games/nobe/nobe.js -o dist/Nobe.sb3 --stats
+node test/sim-nobe.mjs dist/Nobe.sb3 "space@3,x@9" 200   # headless crash test in the Scratch VM
+node test/sim-nobe.mjs dist/Nobe.sb3 "m:0:0@3,m:186:-122@10-900" 900   # tap to start, hold the GAS pedal
+```
+
+`test/sim-nobe.mjs` plays the game in the official Scratch VM, one frame per step. It can hold keys
+(`up@10-300`), touch the screen at stage coordinates (`m:X:Y@from-to`) and set variables
+(`set:checkpoint:1@8`). With `AUTOPILOT=1` it also drives the lean keys to keep the car level.
+
+## CLAWD profile picture
+
+<img src="assets/avatar/clawd-avatar.png" width="160" alt="CLAWD avatar">
+
+`assets/avatar/clawd-avatar.png` (512 px), `clawd-avatar-1024.png` and the source `clawd-avatar.svg`
+show a pixel-art Clawd, winking and waving Scratch's green flag. It's generated by `assets/avatar/make-avatar.js`.
+
+## Layout
+
+```
+bin/scratchjs.js        CLI
+src/compiler.js         parsing, project structure, binder, call graph, type inference
+src/lower.js            JS AST -> block IR (control flow, functions, lists, strings, math)
+src/builtins.js         the Scratch block API
+src/blockspec.js        block shapes and input/shadow types
+src/emit.js             IR -> sb3 JSON
+src/assets.js, zip.js   costumes/sounds and the .sb3 zip writer
+test/                   differential, schema, structure, event and error tests
+examples/               hello.js, tree.js
+games/nobe/             the Nobe game (source, generated tables, assets, tools)
+dist/                   compiled .sb3 files
+```
+
+MIT licensed.
