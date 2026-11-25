@@ -2529,9 +2529,12 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     stamp();
     clearEffects();
     if (beamView) {
+      // (left of the touch buttons when they are showing)
+      let hx = 112;
+      if (touchMode) hx = 44;
       drawText('BEAM VIEW', -54, -146);
-      drawText(`FPS ${fps} Q${quality}`, 112, 110);
-      drawText(`${beamsAlive}/${beamCount}`, 136, 92);
+      drawText(`FPS ${fps} Q${quality}`, hx, 110);
+      drawText(`${beamsAlive}/${beamCount}`, hx + 24, 92);
     }
     if (touchMode) drawTouchControls();
     else if (!paused) {
