@@ -14,6 +14,7 @@
     "test": "node --test test/*.test.js",
     "build:nobe": "node bin/scratchjs.js games/nobe/nobe.js -o dist/Nobe.sb3",
     "build:rattle": "node games/rattle/tools/gen-assets.js && node bin/scratchjs.js games/rattle/rattle.js -o dist/RattleRun.sb3",
+    "build:nobedrive": "node games/nobedrive/tools/gen-assets.mjs && node bin/scratchjs.js games/nobedrive/nobedrive.js -o dist/NobeDrive.sb3",
     "build:examples": "node bin/scratchjs.js examples/hello.js -o dist/hello.sb3"
   },
   "engines": {

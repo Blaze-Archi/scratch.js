@@ -8,5 +8,5 @@ for (let f = 0; f <= 90; f++) {
   frame(P);
   if (f % 15 === 0) console.log(`f${f} ${fmt(report(P))}`);
 }
-// spring lengths
-for (let i = 0; i < P.springCount; i++) { const a = P.sa[i], b = P.sb[i]; console.log('spring', i, Math.hypot(P.px[b]-P.px[a], P.py[b]-P.py[a], P.pz[b]-P.pz[a]).toFixed(3), 'rest', P.sl[i].toFixed(3)); }
+// spring lengths (sa/sb hold 1-based node numbers; rest lengths include the preload)
+for (let i = 0; i < P.springCount; i++) { const a = P.sa[i] - 1, b = P.sb[i] - 1; console.log('spring', i, Math.hypot(P.px[b]-P.px[a], P.py[b]-P.py[a], P.pz[b]-P.pz[a]).toFixed(3), 'rest', P.sl[i].toFixed(3)); }

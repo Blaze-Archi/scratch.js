@@ -52,6 +52,10 @@ There is also **[Rattle Run](#rattle-run--a-physics-obstacle-course-driving-game
 physics obstacle-course game: 16 levels, 8 vehicles, seesaws, rope bridges, lifts, swings and crates, all on
 a rigid-body physics engine written in the same JavaScript dialect.
 
+And **[Nobe Drive](#nobe-drive--free-roam-3d-node-beam-driving)** (`dist/NobeDrive.sb3`) is a free-roam
+version with a true 3D node-beam truck, a separate triangle mesh drawn with stamps, a 1 km map, and a
+touch steering wheel.
+
 ## Quick start
 
 ```sh
@@ -559,6 +563,100 @@ AUTO=1 node test/sim-rattle.mjs dist/RattleRun.sb3 "level:6@2" 600   # in the of
 node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-330" 340   # touch only
 ```
 
+## Nobe Drive — free-roam 3D node-beam driving
+
+`dist/NobeDrive.sb3` (about 6,200 blocks), source in `games/nobedrive/` (`nobedrive.js`, `physics.js`,
+`render.js` and the tools that build the truck, the map and the costumes).
+
+<p align="center">
+  <img src="docs/nobedrive-title.png" width="400" alt="Nobe Drive title screen">
+  <img src="docs/nobedrive-jump.png" width="400" alt="The pickup in the air off a launch ramp">
+  <img src="docs/nobedrive-street.png" width="400" alt="Driving down main street">
+  <img src="docs/nobedrive-offroad.png" width="400" alt="The off-road yard">
+  <img src="docs/nobedrive-crash.png" width="400" alt="The truck after a 117 km/h crash into the test wall">
+  <img src="docs/nobedrive-orbit.png" width="400" alt="Side view of the truck with the orbit camera">
+  <img src="docs/nobedrive-touch.png" width="400" alt="Touch steering wheel and pedals">
+  <img src="docs/nobedrive-map.png" width="400" alt="The full map">
+</p>
+
+A free-roam game with the Nobe pickup. Unlike Nobe, whose node-beam body is a 2D side view extruded into 3D,
+the truck here is a **true 3D node-beam structure**, and what you see is a **separate triangle mesh** that
+rides on it.
+
+### Playing
+
+| Keyboard | |
+| --- | --- |
+| Arrows or WASD | drive, brake / reverse, steer |
+| Space | handbrake |
+| H | horn |
+| R | reset the truck where it stands |
+| T or 1 | back to the garage; **2–5** jump to the stunt park, off-road yard, crash-test runway, main street |
+| C | camera (low chase, high chase, far) |
+| Q / E | orbit the camera 45° |
+| M | full map |
+| P | pause and help |
+
+On a touch screen, the **steering wheel** (bottom left) is the main control. Hold it and the truck drives;
+turn your finger around it to steer. **BRAKE** stops the truck, then reverses it, and while reversing the
+wheel drives backwards. **GAS** drives forward. RESET, CAM, MAP and HORN are along the top. Scratch only
+reports one finger, which is why holding the wheel also drives.
+
+The map is 1 km across. It has a town grid with a main street, a stunt park with kickers and launch ramps,
+an off-road yard with hills and rocks, and a crash-test runway ending in a wall, all inside a ring road.
+The gearbox is a 6-speed automatic. Steering gets slower with speed, and damage builds from bent and
+snapped beams.
+
+### The physics (`games/nobedrive/physics.js`)
+
+* **The node-beam truck.** 24 nodes and 78 beams in 3D, solved by position-based Verlet:
+  * a frame, cab and bed that bend (plastic yield) and snap;
+  * four trailing arms;
+  * four springs, with bump stops, droop limits and damping.
+  The tyres sit on the hub nodes. Each has a friction circle, drive and brake, and its own grip.
+* **Two modes.**
+  * *Rigid mode*: while nothing is about to hit the body, its nodes move as one rigid shape. The shape is
+    fitted to where the springs and arms pushed it, using an angular-impulse rotation fit. The suspension
+    and tyres stay fully simulated. This runs 2 substeps per frame, about 10k blocks.
+  * *Nobe mode*: when a body node is about to touch a wall, a ramp or the ground, the full beam network runs
+    at 3 substeps, with plastic bending and breaking (about 40k blocks).
+  The truck switches back to rigid mode about 20 frames after the contact ends. Velocities and the bent
+  shape are kept across the switch.
+* **The world** is made of convex solids (boxes, ramps, tables, walls) and flats. The physics only tests
+  the solids found through a 32 m grid near the truck.
+
+### The rendering (`games/nobedrive/render.js`)
+
+* **The visual mesh.** 82 vertices, each pinned to up to four body nodes with affine weights (within 4 mm
+  of the model), so the mesh dents and twists with the beams. In rigid mode it is posed with one matrix
+  per frame.
+* **Triangles from stamps.** Each triangle is split at its altitude into two right triangles. Each right
+  triangle is one stamp of a costume, picked from 45 angles, then scaled, rotated and coloured with the
+  colour and brightness effects. No pen fill is needed.
+* **Outlines and lamps.** Black outlines and the lamps are pen strokes.
+* **Culling.** Back faces are culled from their screen winding, and polygons that cross the screen edge or
+  the near plane are clipped.
+* **The world.** The sky, horizon and hills are backdrops and a panorama. Things in view are gathered from a
+  grid every few frames and drawn far to near.
+* **Adaptive quality.** Below 17 FPS the draw distances and detail drop; above 26 FPS they come back.
+
+### Performance
+
+* The whole game is about 45k blocks per frame while driving.
+* In the Scratch editor it holds about 29 FPS (near the 30 FPS cap) at normal speed. With the CPU
+  throttled 4× (a slow Chromebook), adaptive quality keeps it at about 8–10 FPS.
+* It is heavier than Nobe's extruded 3D view, which ran about 11 FPS at 4×. Rigid mode is what keeps the
+  3D beam network affordable.
+
+### Rebuild and test
+
+```bash
+npm run build:nobedrive                                     # costumes + data, then dist/NobeDrive.sb3
+node games/nobedrive/tools/t-drive.mjs                      # physics scenarios in Node (accel, brake, turn, lane, wall, jump)
+node games/nobedrive/tools/t-settle.mjs                     # the truck settling on its springs
+node games/nobedrive/tools/truck-build.mjs                  # visual mesh pins
+```
+
 ## CLAWD profile picture
 
 <img src="assets/avatar/clawd-avatar.png" width="160" alt="CLAWD avatar">
@@ -580,6 +678,7 @@ test/                   differential, schema, structure, event and error tests
 examples/               hello.js, tree.js
 games/nobe/             the Nobe game (source, generated tables, assets, tools)
 games/rattle/           Rattle Run (game, physics engine, level builder and tools)
+games/nobedrive/        Nobe Drive (game, 3D node-beam physics, triangle renderer, map and tools)
 dist/                   compiled .sb3 files
 ```
 
