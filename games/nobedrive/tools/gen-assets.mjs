@@ -165,15 +165,15 @@ add('panel', svg(132, 58, `<rect x="1" y="1" width="130" height="56" rx="10" fil
   add('wheel', svg(2 * R + 8, 2 * R + 8, body), [R + 4, R + 4]);
 }
 function pedal(text, fill, dark) {
-  const w = 80;
+  const w = 70;
   const h = 96;
   let body = `<rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="14" fill="${fill}" stroke="${dark}" stroke-width="4"/>`;
   for (let i = 0; i < 4; i++) body += `<rect x="14" y="${12 + i * 12}" width="${w - 28}" height="6" rx="3" fill="#ffffff" fill-opacity="0.38"/>`;
-  body += label(text, (w - textWidth(text, 2)) / 2, 72, 2, '#ffffff', 'rgba(0,0,0,0.35)');
+  body += label(text, (w - textWidth(text, 1.7)) / 2, 74, 1.7, '#ffffff', 'rgba(0,0,0,0.35)');
   return svg(w, h, body);
 }
-add('pedal_gas', pedal('GAS', '#3daa5c', '#1f5c30'), [40, 48]);
-add('pedal_brake', pedal('BRAKE', '#d9534f', '#7a2422'), [40, 48]);
+add('pedal_gas', pedal('GAS', '#3daa5c', '#1f5c30'), [35, 48]);
+add('pedal_brake', pedal('BRAKE', '#d9534f', '#7a2422'), [35, 48]);
 for (const [name, text, color] of [['reset', 'RESET', '#ffffff'], ['cam', 'CAM', '#9fd8ff'], ['map', 'MAP', '#c6f2a8'], ['horn', 'HORN', '#ffd36b']]) {
   const w = 58;
   const h = 30;
@@ -333,6 +333,7 @@ list('TT_C', T.tris.map((t) => t.v[2] + 1));
   }
   val('TO_COUNT', T.outlines.length);
   list('TO_P0', p0); list('TO_PN', pn); list('TOP', pts); list('TO_F0', f0); list('TO_FN', fn); list('TOF', fs2);
+  list('TO_DETAIL', T.outlines.map((o) => (o.detail ? 1 : 0)));
 }
 {
   const f0 = [], fn = [], fs2 = [];
@@ -461,6 +462,9 @@ val('TREE_PXM', 20.3); // tree costumes: px per metre at 100%
 val('SPAWN_X', W.spawns[0].p[0]);
 val('SPAWN_Y', W.spawns[0].p[1]);
 val('SPAWN_HEADING', W.spawns[0].heading);
+list('SPOT_X', W.spawns.map((s) => s.p[0]));
+list('SPOT_Y', W.spawns.map((s) => s.p[1]));
+list('SPOT_H', W.spawns.map((s) => s.heading));
 val('MAP_LIMIT', LIMIT);
 
 // ---------------- costume numbers

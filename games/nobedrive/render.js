@@ -15,13 +15,15 @@
 
 const FOCAL = 343; // 70 degree field of view across the 480 px stage
 const NEAR = 0.5; // near clipping plane (metres)
-const CLIP_X = 262; // screen clipping rectangle (a little bigger than the stage)
-const CLIP_Y = 202;
-const DRAW_FAR = 165; // solids fade out between FADE_FROM and DRAW_FAR
-const FADE_FROM = 120;
-const FLAT_FAR = 260; // ground patches
-const TREE_FAR = 125;
-const LINE_FAR = 110; // painted road lines
+const CLIP_X = 300; // screen clipping rectangle (bigger than the stage: stamps can go 720 px wide)
+const CLIP_Y = 232;
+// draw distances: set by the quality level (setQuality); the game lowers it when frames run slow
+let quality = 2;
+let drawFar = 165; // solids fade out between fadeFrom and drawFar
+let fadeFrom = 120;
+let flatFar = 260; // ground patches
+let treeFar = 125;
+let lineFar = 110; // painted road lines
 const GATHER_EVERY = 6; // frames between rebuilding the list of things that could be in view
 const BUCKETS = 48;
 const BUCKET_M = 5;
@@ -44,6 +46,32 @@ let cuz = 1;
 let kx = 0;
 let ky = 0;
 let kz = 0;
+
+/** Quality 2: everything. 1: shorter draw distances, fewer trees and lines, no shadow.
+ * 0: short distances, no trees, road lines or hills, only the truck's main outlines. */
+function setQuality(q) {
+  quality = q;
+  if (q >= 2) {
+    drawFar = 165;
+    fadeFrom = 120;
+    flatFar = 260;
+    treeFar = 125;
+    lineFar = 110;
+  } else if (q === 1) {
+    drawFar = 120;
+    fadeFrom = 85;
+    flatFar = 190;
+    treeFar = 75;
+    lineFar = 60;
+  } else {
+    drawFar = 85;
+    fadeFrom = 55;
+    flatFar = 140;
+    treeFar = 0;
+    lineFar = 0;
+  }
+  gatherAt = -99;
+}
 
 let frameNo = 0;
 let drawCalls = 0;
@@ -631,6 +659,7 @@ function drawOutlines() {
   switchCostume(C_BIG);
   for (let o = 0; o < TO_COUNT; o++) {
     let show = false;
+    if (quality === 0 && TO_DETAIL[o] === 1) continue;
     for (let f = TO_F0[o]; f < TO_F0[o] + TO_FN[o]; f++) {
       if (qvis[TOF[f - 1] - 1] === 1) show = true;
     }
@@ -848,7 +877,7 @@ function drawFlat(f) {
 function drawSolid(s, depth) {
   nSolid++;
   let fade = 0;
-  if (depth > FADE_FROM) fade = ((depth - FADE_FROM) / (DRAW_FAR - FADE_FROM)) * 90;
+  if (depth > fadeFrom) fade = ((depth - fadeFrom) / (drawFar - fadeFrom)) * 90;
   setEffect('ghost', fade);
   const f0 = SO_F0[s];
   for (let f = f0; f < f0 + SO_FN[s]; f++) {
@@ -888,7 +917,7 @@ function drawTree(t, depth) {
   if (kz > 2) {
     nTree++;
     let fade = 0;
-    if (depth > TREE_FAR - 30) fade = ((depth - TREE_FAR + 30) / 30) * 90;
+    if (depth > treeFar - 30) fade = ((depth - treeFar + 30) / 30) * 90;
     setEffect('ghost', fade);
     switchCostume(C_BIG);
     goToXY((FOCAL * kx) / kz, (FOCAL * ky) / kz);
@@ -933,7 +962,7 @@ function gatherView() {
   gLine.length = 0;
   gSolid.length = 0;
   gTree.length = 0;
-  const far = FLAT_FAR + 20;
+  const far = flatFar + 20;
   const sy = sind(camYaw);
   const cy2 = cosd(camYaw);
   const fx = camX + sy * far;
@@ -962,7 +991,7 @@ function gatherView() {
             const i = code - 10001;
             if (seenF[i] !== gatherNo) {
               seenF[i] = gatherNo;
-              if ((FL_CX[i] - camX) * sy + (FL_CY[i] - camY) * cy2 < FLAT_FAR + 20 + FL_R[i]) gFlat.push(i);
+              if ((FL_CX[i] - camX) * sy + (FL_CY[i] - camY) * cy2 < flatFar + 20 + FL_R[i]) gFlat.push(i);
             }
           } else if (code < 30000) {
             const i = code - 20001;
@@ -970,7 +999,7 @@ function gatherView() {
               seenL[i] = gatherNo;
               const lx = (LN_AX[i] + LN_BX[i]) / 2 - camX;
               const ly = (LN_AY[i] + LN_BY[i]) / 2 - camY;
-              if (lx * lx + ly * ly < (LINE_FAR + 20 + LN_R[i]) * (LINE_FAR + 20 + LN_R[i])) gLine.push(i);
+              if (lx * lx + ly * ly < (lineFar + 20 + LN_R[i]) * (lineFar + 20 + LN_R[i])) gLine.push(i);
             }
           } else if (code < 40000) {
             const i = code - 30001;
@@ -978,7 +1007,7 @@ function gatherView() {
               seenS[i] = gatherNo;
               const ox2 = SO_CX[i] - camX;
               const oy2 = SO_CY[i] - camY;
-              if (ox2 * ox2 + oy2 * oy2 < (DRAW_FAR + 20 + SO_R[i]) * (DRAW_FAR + 20 + SO_R[i])) gSolid.push(i);
+              if (ox2 * ox2 + oy2 * oy2 < (drawFar + 20 + SO_R[i]) * (drawFar + 20 + SO_R[i])) gSolid.push(i);
             }
           } else {
             const i = code - 40001;
@@ -986,7 +1015,7 @@ function gatherView() {
               seenT[i] = gatherNo;
               const ox2 = TR_X[i] - camX;
               const oy2 = TR_Y[i] - camY;
-              if (ox2 * ox2 + oy2 * oy2 < (TREE_FAR + 20) * (TREE_FAR + 20)) gTree.push(i);
+              if (ox2 * ox2 + oy2 * oy2 < (treeFar + 20) * (treeFar + 20)) gTree.push(i);
             }
           }
         }
@@ -1012,16 +1041,16 @@ function drawWorld() {
   // ground patches (the big ones are always checked), then the painted lines on them
   for (let k = 0; k < BIG_FLATS.length; k++) {
     const i = BIG_FLATS[k] - 1;
-    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], FLAT_FAR)) drawFlat(i);
+    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], flatFar)) drawFlat(i);
   }
   for (let k = 0; k < gFlat.length; k++) {
     const i = gFlat[k];
-    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], FLAT_FAR)) drawFlat(i);
+    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], flatFar)) drawFlat(i);
   }
   setPenColor(rgb(242, 212, 74));
-  for (let k = 0; k < gLine.length; k++) {
+  for (let k = 0; k < gLine.length && lineFar > 0; k++) {
     const i = gLine[k];
-    if (inView((LN_AX[i] + LN_BX[i]) / 2, (LN_AY[i] + LN_BY[i]) / 2, 0, LN_R[i], LINE_FAR)) {
+    if (inView((LN_AX[i] + LN_BX[i]) / 2, (LN_AY[i] + LN_BY[i]) / 2, 0, LN_R[i], lineFar)) {
       toCamera(LN_AX[i], LN_AY[i], 0.04);
       const ax = kx;
       const ay = ky;
@@ -1030,16 +1059,16 @@ function drawWorld() {
       line3(ax, ay, az, kx, ky, kz, LN_W[i]);
     }
   }
-  drawShadow();
+  if (quality > 0) drawShadow();
   // solids, trees and the truck by depth
   for (let k = 0; k < gSolid.length; k++) {
     const i = gSolid[k];
     // ramps and hills go behind things standing on them
-    if (inView(SO_CX[i], SO_CY[i], SO_CZ[i], SO_R[i], DRAW_FAR)) queueItem(30001 + i, kz + SO_FLAT[i] * SO_R[i] * 0.8);
+    if (inView(SO_CX[i], SO_CY[i], SO_CZ[i], SO_R[i], drawFar)) queueItem(30001 + i, kz + SO_FLAT[i] * SO_R[i] * 0.8);
   }
-  for (let k = 0; k < gTree.length; k++) {
+  for (let k = 0; k < gTree.length && treeFar > 0; k++) {
     const i = gTree[k];
-    if (inView(TR_X[i], TR_Y[i], 5, 6, TREE_FAR)) queueItem(40001 + i, kz);
+    if (inView(TR_X[i], TR_Y[i], 5, 6, treeFar)) queueItem(40001 + i, kz);
   }
   toCamera(carX, carY, carZ + 0.5);
   truckDepth = kz;

@@ -125,10 +125,10 @@ export const OUTLINES = [
   { p: ['rbL', 'rbR'], faces: [REAR, UNDER] },
   { p: ['rtL', 'rtR'], faces: [REAR, BED] },
   // arches
-  { p: ['af0L', 'af1L', 'af2L', 'af3L'], faces: [SIDE_L] },
-  { p: ['ar0L', 'ar1L', 'ar2L', 'ar3L'], faces: [SIDE_L] },
-  { p: ['af0R', 'af1R', 'af2R', 'af3R'], faces: [SIDE_R] },
-  { p: ['ar0R', 'ar1R', 'ar2R', 'ar3R'], faces: [SIDE_R] },
+  { p: ['af0L', 'af1L', 'af2L', 'af3L'], faces: [SIDE_L], detail: true },
+  { p: ['ar0L', 'ar1L', 'ar2L', 'ar3L'], faces: [SIDE_L], detail: true },
+  { p: ['af0R', 'af1R', 'af2R', 'af3R'], faces: [SIDE_R], detail: true },
+  { p: ['ar0R', 'ar1R', 'ar2R', 'ar3R'], faces: [SIDE_R], detail: true },
   // cab: windshield base, frame, roof edges, back
   { p: ['kwL', 'kwR'], faces: [WIND, HOOD] },
   { p: ['kwL', 'kfL', 'krL', 'kcL'], faces: [CAB_L, WIND, ROOFQ, BACKW] },
@@ -137,7 +137,7 @@ export const OUTLINES = [
   { p: ['krL', 'krR'], faces: [ROOFQ, BACKW] },
   { p: ['kcL', 'kcR'], faces: [BACKW, BED] },
   // bed rims (inside edges)
-  { p: ['biL', 'bjL', 'bjR', 'biR'], faces: [BED] },
+  { p: ['biL', 'bjL', 'bjR', 'biR'], faces: [BED], detail: true },
 ];
 
 // the windshield pillar painted on each cab side (costume: the line at x = 195.35)
@@ -148,7 +148,7 @@ const pillarAt = (s, k) => {
 };
 pillarAt('L', -1);
 pillarAt('R', 1);
-OUTLINES.push({ p: ['ptL', 'pbL'], faces: [CAB_L] }, { p: ['ptR', 'pbR'], faces: [CAB_R] });
+OUTLINES.push({ p: ['ptL', 'pbL'], faces: [CAB_L], detail: true }, { p: ['ptR', 'pbR'], faces: [CAB_R], detail: true });
 
 // ------------------------------------------------------------------ lamps and trim: fat pen strokes
 // from, to: car-space points; width in metres; faces: drawn when one of these faces the camera
@@ -191,7 +191,7 @@ for (const [s, side] of [['L', SIDE_L], ['R', SIDE_R]]) {
   v(`ls1${s}`, k * (W + 0.004), FY, LAMP_BOT);
   v(`te0${s}`, k * (W + 0.004), TAIL_Y, BELT);
   v(`te1${s}`, k * (W + 0.004), TAIL_Y, RBOT);
-  OUTLINES.push({ p: [`le0${s}`, `le1${s}`], faces: [side] });
+  OUTLINES.push({ p: [`le0${s}`, `le1${s}`], faces: [side], detail: true });
 }
 
 export const VERTS = V;

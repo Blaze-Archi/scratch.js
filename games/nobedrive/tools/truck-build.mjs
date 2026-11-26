@@ -86,7 +86,7 @@ export function buildTruck() {
     for (const t of split) tris.push({ v: t.map((k) => ids[k]), quad: qi, mat: f.mat });
     return { ids, n, center, mat: f.mat, group: f.group, side: f.side || '', tris: [first, tris.length] };
   });
-  const outlines = OUTLINES.map((o) => ({ p: o.p.map((n) => index.get(n)), faces: o.faces }));
+  const outlines = OUTLINES.map((o) => ({ p: o.p.map((n) => index.get(n)), faces: o.faces, detail: !!o.detail }));
   const lamps = LAMPS.map((l) => ({ p: l.p.map((n) => index.get(n)), w: l.w, rgb: l.rgb, faces: l.faces }));
   return { veh, verts, quads, tris, outlines, lamps, materials: MATERIALS };
 }

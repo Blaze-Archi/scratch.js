@@ -168,7 +168,12 @@ export function buildWorld() {
   // the plaza and the garage
   flat([[-30, -30], [30, -30], [30, 30], [-30, 30]], 'plaza');
   box(-18, 20, 16, 12, 6, 0, { side: 'wallGrey', top: 'roofGrey', front: 'wallGrey' });
-  spawns.push({ p: [0, -8], heading: 0 });
+  // places to jump to (number keys): the garage, the stunt park, the off-road yard, the crash runway, main street
+  spawns.push({ p: [0, -8], heading: 0, name: 'GARAGE' });
+  spawns.push({ p: [-260, 75], heading: 0, name: 'STUNT PARK' });
+  spawns.push({ p: [-130, -75], heading: 225, name: 'OFF-ROAD' });
+  spawns.push({ p: [40, -200], heading: 90, name: 'CRASH TEST' });
+  spawns.push({ p: [40, 200], heading: 90, name: 'MAIN STREET' });
 
   // MAIN STREET (north-east): shops on both sides of an east-west street
   road(30, 200, 115, 200);

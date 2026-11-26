@@ -25,6 +25,8 @@ const MU_BODY = 0.45; // body panels scraping on the ground
 const ROLL_RES = 0.002; // rolling resistance (share of the hub's forward motion per substep)
 const CELL = 32; // metres per cell of the solid grid
 const NOBE_FRAMES = 20; // frames nobe mode stays on after the car was near something
+const SUB_NOBE = 3; // substeps per frame in nobe mode (crashes need them)
+const SUB_RIGID = 2; // ... and in rigid mode
 
 let substeps = 3;
 let hstep = 1 / 90; // seconds per substep
@@ -335,6 +337,20 @@ function jointWeights(useRigid) {
   }
 }
 
+/** Change the number of substeps, keeping every node's velocity (Verlet stores it as the step
+ * from the previous position, which scales with the substep length). */
+function switchSubsteps(n) {
+  if (n !== substeps) {
+    const k = substeps / n;
+    for (let i = 0; i < nodeCount; i++) {
+      qx[i] = px[i] - (px[i] - qx[i]) * k;
+      qy[i] = py[i] - (py[i] - qy[i]) * k;
+      qz[i] = pz[i] - (pz[i] - qz[i]) * k;
+    }
+    setSubsteps(n);
+  }
+}
+
 /** Per-substep constants (call after changing `substeps`). */
 function setSubsteps(n) {
   substeps = n;
@@ -450,10 +466,9 @@ function solveSprings() {
       const dy = py[b] - py[h];
       const dz = pz[b] - pz[h];
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      // push (metres, shared by mass): spring and damper (damping uses the change in length
-      // since the last substep), then the bump stop and droop limit, which are rigid
+      // push (metres, shared by mass): spring and damper (from the change in length since the
+      // end of the last substep), then the bump stop and droop limit, which are rigid
       let j = ((d - slast[i]) * sch[i] - (sl[i] - d) * skh[i]) * sww[i];
-      slast[i] = d;
       if (d < smin[i]) j += d - smin[i];
       else if (d > smax[i]) {
         j += d - smax[i];
@@ -470,6 +485,15 @@ function solveSprings() {
       py[b] -= dy * fb;
       pz[b] -= dz * fb;
     }
+  }
+}
+
+/** Remember each spring's length at the end of a substep (the damper uses the change). */
+function springLengths() {
+  for (let i = 0; i < springCount; i++) {
+    const h = sa[i] - 1;
+    const b = sb[i] - 1;
+    slast[i] = Math.sqrt((px[b] - px[h]) * (px[b] - px[h]) + (py[b] - py[h]) * (py[b] - py[h]) + (pz[b] - pz[h]) * (pz[b] - pz[h]));
   }
 }
 
@@ -952,6 +976,25 @@ function gatherSolids() {
   }
 }
 
+/** Will any body node touch a nearby solid within the next frame and a half? (Its distance and its
+ * speed towards the surface; driving along a ramp is not approaching it.) */
+function bodyNear() {
+  if (candCount === 0) return false;
+  const ahead = (substeps * 1.5) / hstep; // to turn a per-substep step into 1.5 frames of travel
+  for (let c = 0; c < candCount; c++) {
+    const s = cand[c];
+    for (let i = 0; i < bodyCount; i++) {
+      const d = solidDistance(s, px[i], py[i], pz[i]);
+      if (d < 2) {
+        const j = hitPlane - 1;
+        const vn = (px[i] - qx[i]) * plx[j] + (py[i] - qy[i]) * ply[j] + (pz[i] - qz[i]) * plz[j];
+        if (d + vn * ahead * hstep < 0.15) return true;
+      }
+    }
+  }
+  return false;
+}
+
 // ================================================================== one frame
 
 function stepPhysics() {
@@ -962,13 +1005,15 @@ function stepPhysics() {
   impact = 0;
   thump = 0;
   snapped = 0;
-  // nobe mode when the car is near something it could hit, low over the ground or landing hard
+  // nobe mode when the body (not just the tyres) is about to touch something, is low over the
+  // ground or is landing hard
   let low = 1000;
   for (let i = 0; i < bodyCount; i++) {
     if (pz[i] < low) low = pz[i];
   }
-  if (candCount > 0 || low < 0.15 || carVZ < -7) nobeTimer = NOBE_FRAMES;
+  if (low < 0.1 || carVZ < -7 || bodyNear()) nobeTimer = NOBE_FRAMES;
   if (nobeTimer > 0) {
+    switchSubsteps(SUB_NOBE);
     if (rigid) {
       rigid = false;
       jointWeights(false);
@@ -985,10 +1030,12 @@ function stepPhysics() {
       solveBeamsPlastic(beamCount);
       collideBody();
       collideWheels();
+      springLengths();
     }
     nobeTimer--;
     if (nobeTimer === 0) shapeDirty = true;
   } else {
+    switchSubsteps(SUB_RIGID);
     if (shapeDirty) captureShape();
     if (!rigid) jointWeights(true);
     rigid = true;
@@ -997,8 +1044,11 @@ function stepPhysics() {
       integrate(bodyCount, nodeCount);
       solveSprings();
       solveBeams(armCount);
+      // the body takes the pushes of springs and arms as one rigid shape (its nodes must end each
+      // substep on the fit: the next fit reads the rotation from where they were put)
       shapeMatch();
       collideWheels();
+      springLengths();
     }
     placeShape(matchCount, bodyCount);
   }

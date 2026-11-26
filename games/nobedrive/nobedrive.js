@@ -12,14 +12,14 @@ import {
   VS_COUNT, VS_H, VS_B, VS_K, VS_D, VS_PRE, VS_BUMP, VS_DROOP, VW_COUNT, VW_N, VW_STEER, VW_DRIVE, VW_R, VW_GRIP, VW_SIDE,
   ENG_PEAK, ENG_IDLE, ENG_REDLINE, ENG_STALL, ENG_GEARS, ENG_REVERSE, ENG_FINAL, ENG_BRAKE, WHEEL_R, TRUCK_OZ,
   TV_COUNT, TV_X, TV_Y, TV_Z, TV_P0, TV_PN, TP_N, TP_W, TQ_COUNT, TQ_A, TQ_B, TQ_C, TQ_D, TQ_NX, TQ_NY, TQ_NZ,
-  TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TQ_SIDE, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF,
+  TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TQ_SIDE, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF, TO_DETAIL,
   TL_COUNT, TL_A, TL_B, TL_W, TL_RGB, TL_F0, TL_FN, TLF, TM_COS, TM_HUE, TM_BRIGHT, TM_SHADE,
   BIG_FLATS, FL_COUNT, FL_V0, FL_VN, FV_X, FV_Y, FL_CX, FL_CY, FL_R, FL_COS, FL_HUE, FL_BRIGHT,
   LN_AX, LN_AY, LN_BX, LN_BY, LN_W, LN_R,
   SO_COUNT, SO_V0, SO_VN, SV_X, SV_Y, SV_Z, SO_F0, SO_FN, SF_V0, SF_VN, SFV, SF_NX, SF_NY, SF_NZ, SF_D, SF_COS, SF_HUE, SF_BRIGHT,
   SO_CX, SO_CY, SO_CZ, SO_R, SO_FLAT, TR_X, TR_Y, TR_COS, TR_S, TREE_PXM,
   RG_X0, RG_CELL, RG_N, RG_START, RG_ITEM, RG_REACH, PG_X0, PG_N, PG_START, PG_ITEM,
-  SPAWN_X, SPAWN_Y, SPAWN_HEADING, MAP_LIMIT,
+  SPAWN_X, SPAWN_Y, SPAWN_HEADING, SPOT_X, SPOT_Y, SPOT_H, MAP_LIMIT,
   C_BIG, C_TRI_WHITE, FONT_R, TRI_STEP, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
   C_PANEL, C_WHEEL, C_PEDAL_GAS, C_PEDAL_BRAKE, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_MINIMAP, C_BIGMAP, C_TITLE, C_HELP,
   MAP_PX, MAP_BIG, SUN_X, SUN_Y, SUN_Z,
@@ -138,6 +138,8 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   let fps = 30;
   let fpsTimer = 0;
   let fpsFrames = 0;
+  let slowSecs = 0;
+  let fastSecs = 0;
 
   // ---------------------------------------------------------------- setup
 
@@ -244,8 +246,8 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       }
       if (grab === 0) {
         if ((mx + 160) * (mx + 160) + (my + 112) * (my + 112) < 66 * 66) grab = 1;
-        else if (mx > 120 && mx < 180 && my < -60) grab = 3;
-        else if (mx >= 180 && my < -60) grab = 2;
+        else if (mx > 92 && mx < 167 && my < -60) grab = 3;
+        else if (mx >= 167 && my < -60) grab = 2;
         else {
           grab = 4;
           press(mx, my);
@@ -440,8 +442,8 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     stampAt(C_PANEL, px0, py0);
     const digits = String(Math.round(speedKmh));
     for (let i = 0; i < digits.length; i++) stampAt(C_DIGIT + Number(digits[i]), px0 + 8 + (i + 3 - digits.length) * 22, py0 + 36);
-    if (gear < 0) stampAt(C_GLYPH + FONT_R, px0 + 106, py0 + 16);
-    else stampAt(C_GLYPH + gear, px0 + 106, py0 + 16);
+    if (gear < 0) stampAt(C_GLYPH + FONT_R, px0 + 112, py0 + 31);
+    else stampAt(C_GLYPH + gear, px0 + 112, py0 + 31);
     const dm = String(damage);
     for (let i = 0; i < dm.length; i++) stampAt(C_GLYPH + Number(dm[i]), px0 + 58 + i * 12, py0 + 16);
     // minimap: the truck as a dot
@@ -472,8 +474,8 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       setSize(100);
       pointInDirection(90 + wheelTurn);
       stamp();
-      stampAt(C_PEDAL_BRAKE, 150, -128);
-      stampAt(C_PEDAL_GAS, 206, -122);
+      stampAt(C_PEDAL_BRAKE, 129, -128);
+      stampAt(C_PEDAL_GAS, 203, -122);
       stampAt(C_BTN_RESET, 208, 162);
       stampAt(C_BTN_CAM, 148, 162);
       stampAt(C_BTN_MAP, 88, 162);
@@ -539,12 +541,34 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
 
   // ---------------------------------------------------------------- the frame
 
+  /** Frame rate, once a second; slow frames lower the quality (draw distance, trees, outlines),
+   * fast ones raise it again. */
   function measureFps() {
     fpsFrames++;
     if (timer() - fpsTimer > 1) {
       fps = fpsFrames / (timer() - fpsTimer);
       fpsTimer = timer();
       fpsFrames = 0;
+      if (started && !paused) {
+        if (fps < 17) {
+          slowSecs++;
+          fastSecs = 0;
+        } else if (fps > 26) {
+          fastSecs++;
+          slowSecs = 0;
+        } else {
+          slowSecs = 0;
+          fastSecs = 0;
+        }
+        if (slowSecs >= 2 && quality > 0) {
+          setQuality(quality - 1);
+          slowSecs = 0;
+        }
+        if (fastSecs >= 5 && quality < 2) {
+          setQuality(quality + 1);
+          fastSecs = 0;
+        }
+      }
     }
   }
 
@@ -580,7 +604,21 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   }
 
   whenKeyPressed('r', () => resetHere());
-  whenKeyPressed('t', () => spawnTruck(SPAWN_X, SPAWN_Y, SPAWN_HEADING, 0.6));
+  /** Jump to place n (0 = the garage) with a fresh truck. */
+  function goSpot(n) {
+    spawnTruck(SPOT_X[n], SPOT_Y[n], SPOT_H[n], 0.6);
+    cx0 = carX - sind(heading) * CAM_DIST[camMode];
+    cy0 = carY - cosd(heading) * CAM_DIST[camMode];
+    camYawS = heading;
+    mech('start', 55);
+  }
+
+  whenKeyPressed('t', () => goSpot(0));
+  whenKeyPressed('1', () => goSpot(0));
+  whenKeyPressed('2', () => goSpot(1));
+  whenKeyPressed('3', () => goSpot(2));
+  whenKeyPressed('4', () => goSpot(3));
+  whenKeyPressed('5', () => goSpot(4));
   whenKeyPressed('c', () => nextCamera());
   whenKeyPressed('m', () => {
     showMap = !showMap;
@@ -605,6 +643,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     grab = 0;
     setRotationStyle('all around');
     setupWorldPhysics();
+    setQuality(2);
     truckRenderInit();
     worldRenderInit();
     spawnTruck(SPAWN_X, SPAWN_Y, SPAWN_HEADING, 0.05);
