@@ -29,6 +29,7 @@ const SUB_NOBE = 3; // substeps per frame in nobe mode (crashes need them)
 const SUB_RIGID = 2; // ... and in rigid mode
 
 let substeps = 3;
+let timeScale = 1; // slow motion: < 1
 let hstep = 1 / 90; // seconds per substep
 let gh2 = GRAVITY / 8100; // gravity, metres per substep squared
 
@@ -55,6 +56,21 @@ const bl0 = []; // original rest length
 const bwa = []; // share of the correction that moves node a (mass weighted)
 const byl = []; // yield: elastic stretch allowed before the beam bends (metres)
 const bbrk = []; // break: total bend allowed before the beam snaps (metres)
+// parts (hood crease, tailgate): nodes after the hubs, links solved once per frame against the body
+let partCount = 0;
+let linkCount = 0;
+const la = []; // part node (1-based)
+const lb = []; // part or body node (1-based)
+const ll = []; // length
+const lkind = []; // 0 link (keeps its length), 1 cable (only pulls), 2 latch (holds until it pops),
+// 3 bolt (tears on a hard jerk, with the other bolts of its part node), 4 strut (only pushes)
+const BOLT_TEAR = 0.45; // metres a bolt is pulled out of place in one frame before it tears
+const BOLT_HIT = 0.06; // ... or how deep a wall or the ground pushes its corner in one frame
+let boltsTorn = 0;
+const lon = []; // 1: in force
+let gateOpen = false;
+let lastBent = 0;
+let partSettle = 0; // frames the parts are still solved after the tailgate shut (then they ride rigidly)
 let nobeTimer = 0; // > 0: nobe mode
 let rigid = false;
 let bentTotal = 0; // sum of permanent rest length changes (damage)
@@ -228,7 +244,17 @@ function clearCar() {
   wpush.length = 0;
   wbrake.length = 0;
   wgrip.length = 0;
+  partCount = 0;
+  linkCount = 0;
+  la.length = 0;
+  lb.length = 0;
+  ll.length = 0;
+  lkind.length = 0;
+  lon.length = 0;
+  gateOpen = false;
+  boltsTorn = 0;
   bentTotal = 0;
+  lastBent = 0;
   snappedTotal = 0;
   nobeTimer = NOBE_FRAMES;
   rigid = false;
@@ -248,6 +274,136 @@ function addNode(x, y, z, mass, rigidMass) {
   rmy.push(0);
   rmz.push(0);
   nodeCount++;
+}
+
+/** A part node (after all the body nodes and hubs): light, solved once per frame. */
+function addPartNode(x, y, z) {
+  px.push(x);
+  py.push(y);
+  pz.push(z);
+  qx.push(x);
+  qy.push(y);
+  qz.push(z);
+  nmass.push(5);
+  rmm.push(0);
+  rmx.push(0);
+  rmy.push(0);
+  rmz.push(0);
+  partCount++;
+}
+
+/** Link from part node a to node b (0-based), of a kind (0 link, 1 cable, 2 latch), length len. */
+function addLink(a, b, kind, len) {
+  la.push(a + 1);
+  lb.push(b + 1);
+  ll.push(len);
+  lkind.push(kind);
+  lon.push(1);
+  linkCount++;
+}
+
+/** Open (drop) or close the tailgate: its latches let go or take hold. */
+function setGate(open) {
+  gateOpen = open;
+  partSettle = 20;
+  for (let k = 0; k < linkCount; k++) {
+    if (lkind[k] === 2) {
+      lon[k] = 1;
+      if (open) lon[k] = 0;
+    }
+  }
+}
+
+/** Parts, once per frame: they move on their own, then their links pull them onto the body (the
+ * body does not feel them: they are light). A hard hit pops the tailgate. */
+function partStep() {
+  if (!gateOpen && bentTotal - lastBent > 0.35) setGate(true);
+  lastBent = bentTotal;
+  const h = hstep * substeps;
+  const g = GRAVITY * h * h;
+  const end = nodeCount + partCount;
+  for (let i = nodeCount; i < end; i++) {
+    const vx = (px[i] - qx[i]) * 0.99;
+    const vy = (py[i] - qy[i]) * 0.99;
+    const vz = (pz[i] - qz[i]) * 0.99;
+    qx[i] = px[i];
+    qy[i] = py[i];
+    qz[i] = pz[i];
+    px[i] += vx;
+    py[i] += vy;
+    pz[i] += vz - g;
+  }
+  for (let it = 0; it < 4; it++) {
+    for (let k = 0; k < linkCount; k++) {
+      if (lon[k] === 1) {
+        const a = la[k] - 1;
+        const b = lb[k] - 1;
+        const dx = px[b] - px[a];
+        const dy = py[b] - py[a];
+        const dz = pz[b] - pz[a];
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.000001;
+        if (it === 0 && lkind[k] === 3 && Math.abs(d - ll[k]) > BOLT_TEAR) tearBolts(a);
+        const kind = lkind[k];
+        if (lon[k] === 1 && (kind === 0 || kind === 2 || kind === 3 || (kind === 1 && d > ll[k]) || (kind === 4 && d < ll[k]))) {
+          let f = (d - ll[k]) / d;
+          if (b >= nodeCount) {
+            f *= 0.5;
+            px[b] -= dx * f;
+            py[b] -= dy * f;
+            pz[b] -= dz * f;
+          }
+          px[a] += dx * f;
+          py[a] += dy * f;
+          pz[a] += dz * f;
+        }
+      }
+    }
+  }
+  // the ground and the solids near the car: pushed out, with friction
+  for (let i = nodeCount; i < end; i++) {
+    if (pz[i] < 0.03) {
+      if (pz[i] < 0.03 - BOLT_HIT) tearBolts(i);
+      pz[i] = 0.03;
+      qz[i] = pz[i];
+      qx[i] = px[i] - (px[i] - qx[i]) * 0.5;
+      qy[i] = py[i] - (py[i] - qy[i]) * 0.5;
+    }
+    for (let c = 0; c < candCount; c++) {
+      const d = solidDistance(cand[c], px[i], py[i], pz[i]);
+      if (d < 0) {
+        if (d < 0 - BOLT_HIT) tearBolts(i);
+        const j = hitPlane - 1;
+        px[i] -= plx[j] * d;
+        py[i] -= ply[j] * d;
+        pz[i] -= plz[j] * d;
+        qx[i] = px[i] - (px[i] - qx[i]) * 0.5;
+        qy[i] = py[i] - (py[i] - qy[i]) * 0.5;
+        qz[i] = pz[i] - (pz[i] - qz[i]) * 0.5;
+      }
+    }
+  }
+}
+
+/** Part node a (0-based) comes loose: all its bolts go. */
+function tearBolts(a) {
+  for (let k = 0; k < linkCount; k++) {
+    if (lkind[k] === 3 && la[k] === a + 1 && lon[k] === 1) {
+      lon[k] = 0;
+      boltsTorn++;
+    }
+  }
+}
+
+/** Slow motion: scale time (velocities are kept, as in switchSubsteps). */
+function setTimeScale(t) {
+  const k = t / timeScale;
+  for (let i = 0; i < nodeCount + partCount; i++) {
+    qx[i] = px[i] - (px[i] - qx[i]) * k;
+    qy[i] = py[i] - (py[i] - qy[i]) * k;
+    qz[i] = pz[i] - (pz[i] - qz[i]) * k;
+  }
+  timeScale = t;
+  setSubsteps(substeps);
 }
 
 /** Beam between nodes a and b (0-based). Add the suspension arms first, then call armsDone(). */
@@ -354,7 +510,7 @@ function switchSubsteps(n) {
 /** Per-substep constants (call after changing `substeps`). */
 function setSubsteps(n) {
   substeps = n;
-  hstep = 1 / (30 * n);
+  hstep = timeScale / (30 * n);
   gh2 = GRAVITY * hstep * hstep;
   for (let i = 0; i < springCount; i++) {
     skh[i] = sk[i] * hstep * hstep;
@@ -667,6 +823,32 @@ function captureShape() {
   muz = upZ;
   shapeDirty = false;
   shapeVersion++;
+  capturePartShape();
+}
+
+/** Where the parts sit on the rigid body now (so they can ride on it while nothing is loose). */
+function capturePartShape() {
+  for (let i = nodeCount; i < nodeCount + partCount; i++) {
+    const x = px[i] - mcx;
+    const y = py[i] - mcy;
+    const z = pz[i] - mcz;
+    rmx[i] = x * mrx + y * mry + z * mrz;
+    rmy[i] = x * mfx + y * mfy + z * mfz;
+    rmz[i] = x * mux + y * muy + z * muz;
+  }
+  shapeVersion++; // the renderer poses them with the body
+}
+
+/** The parts ride on the rigid body (their velocity is the body's, for when they are let go). */
+function placeParts() {
+  const end = nodeCount + partCount;
+  placeShape(nodeCount, end);
+  const h = hstep * substeps;
+  for (let i = nodeCount; i < end; i++) {
+    qx[i] = px[i] - carVX * h;
+    qy[i] = py[i] - carVY * h;
+    qz[i] = pz[i] - carVZ * h;
+  }
 }
 
 // the rigid fit: centre and axes (right r, forward f, up u)
@@ -1052,4 +1234,13 @@ function stepPhysics() {
     }
     placeShape(matchCount, bodyCount);
   }
+  // parts: solved in nobe mode and while something is loose; else they ride on the rigid body
+  if (!rigid || gateOpen || boltsTorn > 0 || partSettle > 0) {
+    partStep();
+    if (rigid && partSettle > 0) {
+      partSettle--;
+      if (partSettle === 0) capturePartShape();
+    }
+    if (!rigid) partSettle = 3;
+  } else placeParts();
 }

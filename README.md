@@ -54,7 +54,7 @@ a rigid-body physics engine written in the same JavaScript dialect.
 
 And **[Nobe Drive](#nobe-drive--free-roam-3d-node-beam-driving)** (`dist/NobeDrive.sb3`) is a free-roam
 version with a true 3D node-beam truck, a separate triangle mesh drawn with stamps, a 1 km map, a
-touch joystick and an orbit camera.
+touch joystick, an orbit camera, slow motion and a beam view.
 
 ## Quick start
 
@@ -565,7 +565,7 @@ node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-
 
 ## Nobe Drive — free-roam 3D node-beam driving
 
-`dist/NobeDrive.sb3` (about 6,550 blocks), source in `games/nobedrive/` (`nobedrive.js`, `physics.js`,
+`dist/NobeDrive.sb3` (about 7,550 blocks), source in `games/nobedrive/` (`nobedrive.js`, `physics.js`,
 `render.js` and the tools that build the truck, the map and the costumes).
 
 <p align="center">
@@ -573,7 +573,9 @@ node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-
   <img src="docs/nobedrive-jump.png" width="400" alt="The pickup in the air off a launch ramp">
   <img src="docs/nobedrive-street.png" width="400" alt="Driving down main street">
   <img src="docs/nobedrive-offroad.png" width="400" alt="The off-road yard">
-  <img src="docs/nobedrive-crash.png" width="400" alt="The truck after a 117 km/h crash into the test wall">
+  <img src="docs/nobedrive-crash.png" width="400" alt="After a crash into the test block: folded hood, open tailgate, bumper on the ground">
+  <img src="docs/nobedrive-beams.png" width="400" alt="Beam view after the crash: bent beams in red">
+  <img src="docs/nobedrive-gate.png" width="400" alt="The tailgate dropped open">
   <img src="docs/nobedrive-orbit.png" width="400" alt="The orbit camera looking down on the truck">
   <img src="docs/nobedrive-front.png" width="400" alt="The truck from the front: headlamps and the orange strip">
   <img src="docs/nobedrive-touch.png" width="400" alt="Touch joystick and buttons">
@@ -595,13 +597,17 @@ rides on it.
 | T or 1 | back to the garage; **2–5** jump to the stunt park, off-road yard, crash-test runway, main street |
 | C | camera (low chase, high chase, far) |
 | O | orbit camera: drag with the mouse to swing round the truck and look from higher or lower |
+| L | slow motion (a quarter speed) |
+| B | beam view: beams over the truck, beams only, off |
+| G | drop or shut the tailgate |
 | Q / E | turn the camera 45° round the truck |
 | M | full map |
 | P | pause and help |
 
 On a touch screen you drive with a **joystick**: put your finger down anywhere on the lower part of the
 screen and the stick centres under it. Push up to drive, down to brake and then reverse, sideways to
-steer, all by how far you push. ORBIT, MAP, CAM and RESET are along the top. With **ORBIT** on, a drag
+steer, all by how far you push. ORBIT, MAP, CAM and RESET are along the top, SLOW, BEAMS and GATE under
+them. With **ORBIT** on, a drag
 anywhere but on the stick (bottom left) swings the camera round the truck and up or down. Scratch only
 reports one finger, so you look around and drive one at a time.
 
@@ -625,6 +631,18 @@ snapped beams.
     at 3 substeps, with plastic bending and breaking (about 40k blocks).
   The truck switches back to rigid mode about 20 frames after the contact ends. Velocities and the bent
   shape are kept across the switch.
+* **Parts.** The hood, the tailgate and both bumpers are pieces on their own nodes, after the hubs,
+  linked to the body by links of a few kinds: a *link* keeps its length, a *cable* only pulls, a *strut*
+  only pushes, a *latch* holds two nodes together until it lets go, and a *bolt* holds until a wall or
+  the ground pushes its corner in hard (then all of that corner's bolts go). So:
+  * the hood has a crease across its middle, propped up by struts, and folds up when the front is
+    pushed back;
+  * the tailgate hinges on the tail frame, is held shut by latches (G, or a hard hit, opens them) and
+    hangs level on its cables;
+  * a bumper can lose a corner and dangle, or come off and lie on the road.
+  Parts are solved once a frame against the body (the body does not feel them: they are light), and
+  ride on the rigid body while nothing is loose.
+* **Slow motion** shortens the time step (velocities are kept, as when the substep count changes).
 * **The world** is made of convex solids (boxes, ramps, tables, walls) and flats. The physics only tests
   the solids found through a 32 m grid near the truck.
 
@@ -635,7 +653,12 @@ snapped beams.
   per frame.
 * **Triangles from stamps.** Each triangle is split at its altitude into two right triangles. Each right
   triangle is one stamp of a costume, picked from 91 angles (1° apart), then scaled, rotated and coloured
-  with the colour and brightness effects. No pen fill is needed.
+  with the colour and brightness effects. No pen fill is needed. Small triangles use a second set (3°
+  apart, a fatter bleed, on a square canvas so Scratch's 5 px minimum lets them go smaller), and the
+  tiniest are pen strokes. Polygons are clipped to a box whose diagonal stays under the biggest costume
+  Scratch will draw (1.5 stages wide).
+* **Beam view** draws the node-beam truck as pen lines: green to red by stress and bend, springs blue,
+  latches and bolts yellow.
 * **Lamps and outlines.** The lamps are thin quads just outside the panels, drawn right after the panel
   they sit on. Each black outline (a pen stroke) knows the one or two faces next to it, and is drawn right
   after the last of them that faces the camera, so faces drawn later hide it where they should.

@@ -66,6 +66,24 @@ for (const [set, col] of Object.entries(SETS)) {
   }
 }
 
+// Small triangles (hypotenuse under SMALL_TRI px) use a second set: every 3 degrees (their rounding
+// is under a pixel) with a fatter bleed (3%), on a square canvas: Scratch will not draw a costume
+// smaller than 5 px either way, so the taller canvas lets these go down to 5 px hypotenuses.
+const TRIS_STEP = 3;
+const TRIS_COUNT = 90 / TRIS_STEP + 1;
+const smallBase = {};
+for (const [set, col] of Object.entries(SETS)) {
+  for (let k = 0; k < TRIS_COUNT; k++) {
+    const t = (k * TRIS_STEP * Math.PI) / 180;
+    const vx = 100 * Math.cos(t) ** 2;
+    const vy = 100 * Math.cos(t) * Math.sin(t);
+    const P = (x, y) => `${r2(x + 3)},${r2(103 - y)}`;
+    const body = k === 0 || k === TRIS_COUNT - 1 ? '' : `<polygon points="${P(0, 0)} ${P(100, 0)} ${P(vx, vy)}" fill="${col}" stroke="${col}" stroke-width="6" stroke-linejoin="round"/>`;
+    const n = add(`ts_${set}_${k}`, svg(106, 106, body), [3, 103]);
+    if (k === 0) smallBase[set] = n;
+  }
+}
+
 // ------------------------------------------------------------------ the tyre, seen from any angle
 // The original tyre costume (black ring, grey spokes), made solid with a dark disc, squashed for the
 // angle between the line of sight and the axle, with the tread showing beside it. Axle along +x,
@@ -171,16 +189,17 @@ add('panel', svg(132, 58, `<rect x="1" y="1" width="130" height="56" rx="10" fil
   knob += `<ellipse cx="${K - 3}" cy="${K - 5}" rx="8" ry="5" fill="#ffffff" fill-opacity="0.25"/>`;
   add('joy_knob', svg(2 * K + 6, 2 * K + 6, knob), [K + 3, K + 3]);
 }
-for (const [name, text, color, on] of [['reset', 'RESET', '#ffffff'], ['cam', 'CAM', '#9fd8ff'], ['map', 'MAP', '#c6f2a8'], ['horn', 'HORN', '#ffd36b'], ['orbit', 'ORBIT', '#f2d44a'], ['orbit_on', 'ORBIT', '#0c1014', '#f2d44a']]) {
+for (const [name, text, color, on] of [['reset', 'RESET', '#ffffff'], ['cam', 'CAM', '#9fd8ff'], ['map', 'MAP', '#c6f2a8'], ['horn', 'HORN', '#ffd36b'], ['orbit', 'ORBIT', '#f2d44a'], ['orbit_on', 'ORBIT', '#0c1014', '#f2d44a'], ['slow', 'SLOW', '#9fd8ff'], ['slow_on', 'SLOW', '#0c1014', '#9fd8ff'], ['beam', 'BEAMS', '#ff9f7a'], ['beam_on', 'BEAMS', '#0c1014', '#ff9f7a'], ['gate', 'GATE', '#e8eef5'], ['gate_on', 'GATE', '#0c1014', '#e8eef5']]) {
   const w = 58;
   const h = 30;
   add(`btn_${name}`, svg(w, h, `<rect x="1.5" y="1.5" width="${w - 3}" height="${h - 3}" rx="8" fill="${on || '#0c1014'}" fill-opacity="${on ? 0.95 : 0.72}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"/>${label(text, (w - textWidth(text, 1.6)) / 2, (h - 7 * 1.6) / 2, 1.6, color, 'rgba(0,0,0,0)')}`), [w / 2, h / 2]);
 }
-// orbit camera: its pitch is free, so the sky and the grass are a tall costume stamped with the
-// horizon at the rotation centre (the backdrops only fit the three fixed camera pitches)
-add('sky_orbit', svg(484, 800, `<defs><linearGradient id="os" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9bd8"/><stop offset="0.45" stop-color="#5fa8e0"/><stop offset="1" stop-color="#cfe6f3"/></linearGradient>
-<linearGradient id="og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b7cfa2"/><stop offset="0.06" stop-color="#8fbb62"/><stop offset="1" stop-color="#628f3b"/></linearGradient></defs>
-<rect width="484" height="300" fill="url(#os)"/><rect y="300" width="484" height="500" fill="url(#og)"/>`), [242, 300]);
+// orbit camera: its pitch is free, so the sky and the grass are two costumes stamped against the
+// horizon (the backdrops only fit the three fixed camera pitches). Two, because Scratch draws no
+// costume taller than 1.5 stages: the sky (above the horizon, rotation centre at its foot) and the
+// grass (below it, centre at its top).
+add('sky_orbit', svg(484, 300, `<defs><linearGradient id="os" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9bd8"/><stop offset="0.45" stop-color="#5fa8e0"/><stop offset="1" stop-color="#cfe6f3"/></linearGradient></defs><rect width="484" height="300" fill="url(#os)"/>`), [242, 300]);
+add('grass_orbit', svg(484, 500, `<defs><linearGradient id="og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b7cfa2"/><stop offset="0.06" stop-color="#8fbb62"/><stop offset="1" stop-color="#628f3b"/></linearGradient></defs><rect width="484" height="500" fill="url(#og)"/>`), [242, 0]);
 // minimap: the whole map, 120 px
 const MAP_PX = 120;
 add('minimap', svg(MAP_PX + 6, MAP_PX + 6, `<rect x="0" y="0" width="${MAP_PX + 6}" height="${MAP_PX + 6}" rx="8" fill="#0c1014" fill-opacity="0.7"/><g transform="translate(3 3)"><clipPath id="mc"><rect width="${MAP_PX}" height="${MAP_PX}" rx="6"/></clipPath><g clip-path="url(#mc)">${mapSVG(MAP_PX, { detail: false })}</g></g>`), [(MAP_PX + 6) / 2, (MAP_PX + 6) / 2]);
@@ -199,7 +218,7 @@ add('bigmap', svg(MAP_BIG + 10, MAP_BIG + 10, `<rect x="0" y="0" width="${MAP_BI
   body += label(t2, (w - textWidth(t2, 1.4)) / 2, 128, 1.4, '#e8eef5', 'rgba(0,0,0,0)');
   add('title', svg(w, h, body), [w / 2, h / 2]);
 }
-const help = ['ARROWS OR WASD  DRIVE AND STEER', 'SPACE  HANDBRAKE      H  HORN', 'R  RESET HERE    T  BACK TO THE GARAGE', 'C  CAMERA      M  MAP      P  PAUSE', 'O  ORBIT CAMERA: DRAG TO LOOK AROUND', 'TOUCH: DRAG THE STICK UP TO DRIVE,', 'DOWN TO BRAKE AND REVERSE, SIDEWAYS TO STEER'];
+const help = ['ARROWS OR WASD  DRIVE AND STEER', 'SPACE  HANDBRAKE      H  HORN', 'R  RESET HERE    T  BACK TO THE GARAGE', 'C  CAMERA      M  MAP      P  PAUSE', 'O  ORBIT CAMERA: DRAG TO LOOK AROUND', 'L  SLOW MOTION   B  BEAM VIEW   G  TAILGATE', 'TOUCH: DRAG THE STICK UP TO DRIVE,', 'DOWN TO BRAKE AND REVERSE, SIDEWAYS TO STEER'];
 {
   const w = 420;
   const h = 40 + help.length * 18;
@@ -277,6 +296,16 @@ val('ENG_REVERSE', E.reverse);
 val('ENG_FINAL', E.final);
 val('ENG_BRAKE', E.brakeForce);
 val('WHEEL_R', WHEEL_R);
+// parts: nodes after the hubs (car space), links between them and the body (0-based nodes)
+val('PN_COUNT', V.partNodes.length);
+list('PN_X', V.partNodes.map((n) => n.x));
+list('PN_Y', V.partNodes.map((n) => n.y));
+list('PN_Z', V.partNodes.map((n) => n.z));
+val('PL_COUNT', V.partLinks.length);
+list('PL_A', V.partLinks.map((l) => l.a));
+list('PL_B', V.partLinks.map((l) => l.b));
+list('PL_KIND', V.partLinks.map((l) => ({ link: 0, cable: 1, latch: 2, bolt: 3, strut: 4 })[l.kind]));
+list('PL_LEN', V.partLinks.map((l) => l.len));
 // the car-space point that carX/Y/Z (the middle of the axle rings' floor nodes) stands for
 val('TRUCK_OZ', (V.nodes[0].z + V.nodes[1].z + V.nodes[4].z + V.nodes[5].z) / 4);
 
@@ -285,6 +314,7 @@ const matNames = Object.keys(T.materials);
 const matCos = (m) => setBase[m.set];
 val('TV_COUNT', T.verts.length);
 list('TV_X', T.verts.map((v) => v.p[0]));
+list('TV_DYN', T.verts.map((v) => (v.dyn ? 1 : 0)));
 list('TV_Y', T.verts.map((v) => v.p[1]));
 list('TV_Z', T.verts.map((v) => v.p[2]));
 {
@@ -314,6 +344,7 @@ list('TQ_CZ', T.quads.map((q) => q.center[2]));
 list('TQ_MAT', T.quads.map((q) => matNames.indexOf(q.mat) + 1));
 list('TQ_GRP', T.quads.map((q) => GROUPS[q.group]));
 list('TQ_T', T.quads.map((q) => q.tris[0] + 1));
+list('TQ_DYN', T.quads.map((q) => q.dyn));
 // quads come grouped in draw order: first quad of each group (1-based) and one past the last
 {
   const starts = [];
@@ -335,6 +366,8 @@ list('TT_C', T.tris.map((t) => t.v[2] + 1));
   val('TO_COUNT', T.outlines.length);
   list('TO_P0', p0); list('TO_PN', pn); list('TOP', pts); list('TO_F0', f0); list('TO_FN', fn); list('TOF', fs2);
   list('TO_DETAIL', T.outlines.map((o) => (o.detail ? 1 : 0)));
+  list('TO_W', T.outlines.map((o) => o.w));
+  list('TO_RGB', T.outlines.map((o) => hex(o.rgb)));
 }
 list('TM_COS', matNames.map((m) => matCos(T.materials[m])));
 list('TM_HUE', matNames.map((m) => T.materials[m].hue));
@@ -347,17 +380,17 @@ const wmat = (m) => MATS[m];
 const lit = (n, m) => wmat(m).bright + 14 * (n[0] * SUN[0] + n[1] * SUN[1] + n[2] * SUN[2]);
 // flat patches
 {
-  const v0 = [], vn = [], vx = [], vy = [], cx = [], cy = [], cr = [], cos = [], hue = [], br = [];
+  const v0 = [], vn = [], vx = [], vy = [], cx = [], cy = [], cr = [], cos = [], hue = [], br = [], frgbF = [];
   for (const f of W.flats) {
     v0.push(vx.length + 1); vn.push(f.p.length);
     for (const p of f.p) { vx.push(p[0]); vy.push(p[1]); }
     const mx = f.p.reduce((s, p) => s + p[0], 0) / f.p.length, my = f.p.reduce((s, p) => s + p[1], 0) / f.p.length;
     cx.push(mx); cy.push(my); cr.push(Math.max(...f.p.map((p) => Math.hypot(p[0] - mx, p[1] - my))));
-    cos.push(setBase[wmat(f.mat).set]); hue.push(wmat(f.mat).hue); br.push(wmat(f.mat).bright);
+    cos.push(setBase[wmat(f.mat).set]); hue.push(wmat(f.mat).hue); br.push(wmat(f.mat).bright); frgbF.push(hex(wmat(f.mat).rgb));
   }
   val('FL_COUNT', W.flats.length);
   list('FL_V0', v0); list('FL_VN', vn); list('FV_X', vx); list('FV_Y', vy);
-  list('FL_CX', cx); list('FL_CY', cy); list('FL_R', cr); list('FL_COS', cos); list('FL_HUE', hue); list('FL_BRIGHT', br);
+  list('FL_CX', cx); list('FL_CY', cy); list('FL_R', cr); list('FL_COS', cos); list('FL_HUE', hue); list('FL_BRIGHT', br); list('FL_RGB', frgbF);
 }
 val('LN_COUNT', W.lines.length);
 list('LN_AX', W.lines.map((l) => l.a[0]));
@@ -464,6 +497,11 @@ val('C_TRI_WHITE', setBase.white);
 val('C_TRI_PASTEL', setBase.pastel);
 val('C_TRI_VIVID', setBase.vivid);
 val('TRI_STEP', TRI_STEP);
+val('TRI_COUNT', TRI_COUNT);
+val('C_TRIS', smallBase.white);
+val('TRIS_STEP', TRIS_STEP);
+val('TRIS_COUNT', TRIS_COUNT);
+if (smallBase.pastel !== smallBase.white + TRIS_COUNT || setBase.pastel !== setBase.white + TRI_COUNT) throw new Error('triangle sets out of order');
 val('C_TYRE', num.tyre_0_0);
 list('TYRE_ANGLES', TYRE_ANGLES);
 val('TYRE_PHASES', TYRE_PHASES);
@@ -475,7 +513,7 @@ val('C_GLYPH', glyph0);
 val('FONT_R', FONT_CHARS.indexOf('R'));
 val('FONT_CHARS', FONT_CHARS);
 val('C_DIGIT', bigDigit0);
-for (const n of ['panel', 'joy_base', 'joy_knob', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'btn_orbit', 'btn_orbit_on', 'sky_orbit', 'minimap', 'bigmap', 'title', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
+for (const n of ['panel', 'joy_base', 'joy_knob', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'btn_orbit', 'btn_orbit_on', 'btn_slow', 'btn_slow_on', 'btn_beam', 'btn_beam_on', 'btn_gate', 'btn_gate_on', 'sky_orbit', 'grass_orbit', 'minimap', 'bigmap', 'title', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
 val('MAP_PX', MAP_PX);
 val('MAP_BIG', MAP_BIG);
 val('SUN_X', SUN[0]);

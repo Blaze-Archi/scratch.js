@@ -10,7 +10,7 @@
 // seen from the side after the body and its dark wheel arches.
 // Black outlines are edges, each drawn right after the last visible face next to it, so the faces
 // drawn later hide it where they should.
-import { C, HALF_W, CAB_W, ROOF_W } from './car.js';
+import { C, HALF_W, CAB_W, ROOF_W, HOOD_CREASE_Y, GATE_HINGE_Z, BUMPER_W, BUMPER_F_TOP, BUMPER_F_BOT, BUMPER_R_TOP, BUMPER_R_BOT } from './car.js';
 
 const W = HALF_W;
 const [FY, BOT] = C(269.35, 70.69); // front end, body bottom
@@ -24,7 +24,7 @@ const [LAMP_Y, LAMP_BOT] = C(252.27, 57.88); // headlamp: from LAMP_Y to the fro
 const [TAIL_Y] = C(17.44, 41); // tail lamp: from the tail to TAIL_Y
 const BED_FLOOR = 0.8;
 const BED_IN = W - 0.1; // inner face of the bed walls
-const BED_BACK = RY + 0.1; // inner face of the tailgate
+const BED_BACK = RY + 0.012; // the bed reaches the tailgate (it opens: the gate is a part)
 
 // wheel arches on the side: rear foot, top rear, top front, front foot (costume points)
 const FRONT_ARCH = [C(195.36, 70.58), C(204.76, 52.26), C(232.3, 52.4), C(242.58, 70.65)];
@@ -46,6 +46,18 @@ export const MATERIALS = {
   lampWhite: { set: 'white', hue: 0, bright: -11, shade: 0, rgb: '#e4e4e4' },
   lampOrange: { set: 'vivid', hue: 21, bright: -16, shade: 0, rgb: '#d58c0e' },
   lampRed: { set: 'vivid', hue: 0, bright: -28, shade: 0, rgb: '#b80000' },
+  grille: { set: 'white', hue: 0, bright: -6, shade: 0, rgb: '#f0f0f0' },
+  bumper: { set: 'white', hue: 0, bright: -86, shade: 8, rgb: '#222222' },
+};
+
+// Vertices on the parts (hood crease, tailgate, bumpers) are pinned by hand: name -> [[node, weight]]
+export const PINS = {};
+const pinTo = (name, pins) => { PINS[name] = pins; };
+// a point on the tailgate, by its x and height: between its top corners and its hinge
+const gatePin = (x, z) => {
+  const u = (x + W) / (2 * W);
+  const t = (z - GATE_HINGE_Z) / (BELT - GATE_HINGE_Z);
+  return [['GL', (1 - u) * t], ['GR', u * t], ['RLl', (1 - u) * (1 - t)], ['RRl', u * (1 - t)]].filter(([, w]) => w > 1e-6);
 };
 
 // ------------------------------------------------------------------ vertices
@@ -94,29 +106,62 @@ for (const [s, k] of [['L', -1], ['R', 1]]) {
   v(`ts1${s}`, x, TAIL_Y, BELT - E);
   v(`ts2${s}`, x, TAIL_Y, RBOT + E);
   v(`ts3${s}`, x, RY + E, RBOT + E);
-  // front: headlamp at each corner
+  // front (as on the costume's front view): headlamp in each top corner, the indicator under it
   const fy = FY + 0.004;
-  v(`hf0${s}`, k * (W - E), fy, BELT - E);
-  v(`hf1${s}`, k * (W - 0.45), fy, BELT - E);
-  v(`hf2${s}`, k * (W - 0.45), fy, LAMP_BOT + 0.03);
-  v(`hf3${s}`, k * (W - E), fy, LAMP_BOT + 0.03);
-  // tailgate: tail lamp at each corner
+  v(`hf0${s}`, k * (W - 0.06), fy, BELT - 0.07);
+  v(`hf1${s}`, k * (W - 0.3), fy, BELT - 0.07);
+  v(`hf2${s}`, k * (W - 0.3), fy, BELT - 0.21);
+  v(`hf3${s}`, k * (W - 0.06), fy, BELT - 0.21);
+  v(`if0${s}`, k * (W - 0.06), fy, BELT - 0.3);
+  v(`if1${s}`, k * (W - 0.3), fy, BELT - 0.3);
+  v(`if2${s}`, k * (W - 0.3), fy, BELT - 0.36);
+  v(`if3${s}`, k * (W - 0.06), fy, BELT - 0.36);
+  // tailgate: tail lamp at each corner (on the gate)
   const ry = RY - 0.004;
-  v(`tg0${s}`, k * (W - E), ry, BELT - E);
-  v(`tg1${s}`, k * (W - 0.22), ry, BELT - E);
-  v(`tg2${s}`, k * (W - 0.22), ry, RBOT + E);
-  v(`tg3${s}`, k * (W - E), ry, RBOT + E);
+  for (const [n, x, z] of [[0, k * (W - E), BELT - E], [1, k * (W - 0.22), BELT - E], [2, k * (W - 0.22), RBOT + E], [3, k * (W - E), RBOT + E]]) {
+    v(`tg${n}${s}`, x, ry, z);
+    pinTo(`tg${n}${s}`, gatePin(x, z));
+  }
+  // the tailgate's own corners (outside and inside face) and the hood's crease
+  for (const [n, y, z] of [['gt', RY, BELT], ['gb', RY, RBOT], ['gj', BED_BACK, BELT], ['gi', BED_BACK, BED_FLOOR]]) {
+    v(`${n}${s}`, k * W, y, z);
+    pinTo(`${n}${s}`, gatePin(k * W, z));
+  }
+  v(`hc${s}`, k * W, HOOD_CREASE_Y, BELT + 0.03);
+  pinTo(`hc${s}`, [[`HC${s}`, 1]]);
   // the black lines of the costume: lamp edge, tail lamp edge
   v(`le0${s}`, x, LAMP_Y, BELT);
   v(`le1${s}`, x, LAMP_Y, BOT);
   v(`te0${s}`, x, TAIL_Y, BELT);
   v(`te1${s}`, x, TAIL_Y, RBOT);
 }
-// front: the orange strip across the bottom
-v('of0', -(W - E), FY + 0.004, LAMP_BOT - 0.03);
-v('of1', W - E, FY + 0.004, LAMP_BOT - 0.03);
-v('of2', W - E, FY + 0.004, BOT + E);
-v('of3', -(W - E), FY + 0.004, BOT + E);
+// front: the white grille between the lamps, with an emblem in the middle
+const GX = W - 0.38;
+const [G0, G1] = [BOT + 0.07, BELT - 0.07];
+v('gr0', -GX, FY + 0.004, G1);
+v('gr1', GX, FY + 0.004, G1);
+v('gr2', GX, FY + 0.004, G0);
+v('gr3', -GX, FY + 0.004, G0);
+const GM = (G0 + G1) / 2;
+v('em0', -0.08, FY + 0.008, GM + 0.05);
+v('em1', 0.08, FY + 0.008, GM + 0.05);
+v('em2', 0.08, FY + 0.008, GM - 0.05);
+v('em3', -0.08, FY + 0.008, GM - 0.05);
+// grille slats and the middle bar
+const SLATS = [0.25, 0.5, 0.75].map((t) => G0 + (G1 - G0) * t);
+SLATS.forEach((z, i) => {
+  v(`sl${i}a`, -GX + 0.03, FY + 0.006, z);
+  v(`sl${i}b`, GX - 0.03, FY + 0.006, z);
+});
+v('gbar0', 0, FY + 0.006, G1 - 0.02);
+v('gbar1', 0, FY + 0.006, G0 + 0.02);
+// bumpers: plates on their own nodes
+for (const [p, y, top, bot] of [['BF', FY + 0.07, BUMPER_F_TOP, BUMPER_F_BOT], ['BR', RY - 0.07, BUMPER_R_TOP, BUMPER_R_BOT]]) {
+  for (const [c, x, z] of [['TL', -BUMPER_W, top], ['TR', BUMPER_W, top], ['BL', -BUMPER_W, bot], ['BR', BUMPER_W, bot]]) {
+    v(`${p}${c}`, x, y, z);
+    pinTo(`${p}${c}`, [[`${p}${c}`, 1]]);
+  }
+}
 
 // the windshield pillar painted on each cab side (costume: the line at x = 195.35)
 for (const [s, k] of [['L', -1], ['R', 1]]) {
@@ -141,18 +186,23 @@ export const QUADS = [
   { id: 'bedFloor', q: ['bfL', 'bfR', 'bgR', 'bgL'], mat: 'bed', group: 'bed', out: [0, 0, 1] },
   { id: 'bedWallL', q: ['bfL', 'bgL', 'bjL', 'biL'], mat: 'bed', group: 'bed', out: [1, 0, 0] },
   { id: 'bedWallR', q: ['bfR', 'biR', 'bjR', 'bgR'], mat: 'bed', group: 'bed', out: [-1, 0, 0] },
-  { id: 'gateIn', q: ['bgL', 'bgR', 'bjR', 'bjL'], mat: 'bed', group: 'bed', out: [0, 1, 0] },
+  { id: 'gateIn', q: ['giL', 'giR', 'gjR', 'gjL'], mat: 'bed', group: 'bed', out: [0, 1, 0] },
   { id: 'cabBackLow', q: ['bfR', 'bfL', 'biL', 'biR'], mat: 'body', group: 'bed', out: [0, -1, 0] },
   // lower body, each panel followed by its lamps
   ...sideFaces('L', -1),
   ...sideFaces('R', 1),
   { id: 'front', q: ['fbL', 'fbR', 'ftR', 'ftL'], mat: 'body', group: 'body', out: [0, 1, 0] },
-  { id: 'headFrontL', q: ['hf0L', 'hf1L', 'hf2L', 'hf3L'], mat: 'lampWhite', group: 'body', out: [0, 1, 0] },
-  { id: 'headFrontR', q: ['hf0R', 'hf1R', 'hf2R', 'hf3R'], mat: 'lampWhite', group: 'body', out: [0, 1, 0] },
-  { id: 'orangeFront', q: ['of0', 'of1', 'of2', 'of3'], mat: 'lampOrange', group: 'body', out: [0, 1, 0] },
-  { id: 'rear', q: ['rbR', 'rbL', 'rtL', 'rtR'], mat: 'body', group: 'body', out: [0, -1, 0] },
+  { id: 'headFrontL', q: ['hf0L', 'hf1L', 'hf2L', 'hf3L'], mat: 'lampGrey', group: 'body', out: [0, 1, 0] },
+  { id: 'headFrontR', q: ['hf0R', 'hf1R', 'hf2R', 'hf3R'], mat: 'lampGrey', group: 'body', out: [0, 1, 0] },
+  { id: 'indFrontL', q: ['if0L', 'if1L', 'if2L', 'if3L'], mat: 'lampOrange', group: 'body', out: [0, 1, 0] },
+  { id: 'indFrontR', q: ['if0R', 'if1R', 'if2R', 'if3R'], mat: 'lampOrange', group: 'body', out: [0, 1, 0] },
+  { id: 'grille', q: ['gr0', 'gr1', 'gr2', 'gr3'], mat: 'grille', group: 'body', out: [0, 1, 0] },
+  { id: 'emblem', q: ['em0', 'em1', 'em2', 'em3'], mat: 'lampOrange', group: 'body', out: [0, 1, 0] },
+  { id: 'bumperF', q: ['BFTL', 'BFTR', 'BFBR', 'BFBL'], mat: 'bumper', group: 'body', out: [0, 1, 0], twoSided: true },
+  { id: 'rear', q: ['gbR', 'gbL', 'gtL', 'gtR'], mat: 'body', group: 'body', out: [0, -1, 0] },
   { id: 'tailGateL', q: ['tg0L', 'tg1L', 'tg2L', 'tg3L'], mat: 'lampRed', group: 'body', out: [0, -1, 0] },
   { id: 'tailGateR', q: ['tg0R', 'tg1R', 'tg2R', 'tg3R'], mat: 'lampRed', group: 'body', out: [0, -1, 0] },
+  { id: 'bumperR', q: ['BRTL', 'BRTR', 'BRBR', 'BRBL'], mat: 'bumper', group: 'body', out: [0, -1, 0], twoSided: true },
   // dark wheel arches, just outside the sides
   { id: 'archFL', q: ['af0L', 'af1L', 'af2L', 'af3L'], mat: 'well', group: 'arch', out: [-1, 0, 0] },
   { id: 'archRL', q: ['ar0L', 'ar1L', 'ar2L', 'ar3L'], mat: 'well', group: 'arch', out: [-1, 0, 0] },
@@ -160,7 +210,8 @@ export const QUADS = [
   { id: 'archRR', q: ['ar3R', 'ar2R', 'ar1R', 'ar0R'], mat: 'well', group: 'arch', out: [1, 0, 0] },
   // cab: windshield, then the hood (it can hide the windshield's foot), then the rest
   { id: 'wind', q: ['kwL', 'kwR', 'kfR', 'kfL'], mat: 'glass', group: 'cab', out: [0, 1, 1] },
-  { id: 'hood', q: ['ftL', 'ftR', 'wbR', 'wbL'], mat: 'body', group: 'cab', out: [0, 0, 1] },
+  { id: 'hoodF', q: ['ftL', 'ftR', 'hcR', 'hcL'], mat: 'body', group: 'cab', out: [0, 0, 1] },
+  { id: 'hoodR', q: ['hcL', 'hcR', 'wbR', 'wbL'], mat: 'body', group: 'cab', out: [0, 0, 1] },
   { id: 'roof', q: ['kfL', 'kfR', 'krR', 'krL'], mat: 'body', group: 'cab', out: [0, 0, 1] },
   { id: 'backWindow', q: ['krR', 'krL', 'kcL', 'kcR'], mat: 'glass', group: 'cab', out: [0, -1, 0] },
   { id: 'cabL', q: ['kcL', 'krL', 'kfL', 'kwL'], mat: 'glass', group: 'cab', out: [-1, 0, 0] },
@@ -172,15 +223,19 @@ export const QUADS = [
 // right after the last of those faces that the camera sees; with none in view it is not drawn.
 // detail: left out at the lowest quality.
 export const OUTLINES = [];
-const line = (p, faces, detail = false) => OUTLINES.push({ p, faces, detail });
+const line = (p, faces, detail = false, w = 0.085, rgb = '#000000') => OUTLINES.push({ p, faces, detail, w, rgb });
 for (const s of ['L', 'R']) {
   const side = `side${s}`;
   // the side panel's edges: front, bottom, tail, and the beltline (beside the hood, the cab and the bed)
   line([`ft${s}`, `fb${s}`], [side, 'front']);
   line([`fb${s}`, `rb${s}`], [side, 'under']);
-  line([`rb${s}`, `rt${s}`], [side, 'rear']);
-  line([`ft${s}`, `wb${s}`], [side, 'hood']);
+  line([`rb${s}`, `rt${s}`], [side]);
+  line([`ft${s}`, `wb${s}`], [side]);
   line([`wb${s}`, `cb${s}`], [side]);
+  // hood halves' sides, tailgate's sides
+  line([`ft${s}`, `hc${s}`], ['hoodF', side]);
+  line([`hc${s}`, `wb${s}`], ['hoodR', side]);
+  line([`gb${s}`, `gt${s}`], ['rear', 'gateIn']);
   line([`cb${s}`, `rt${s}`], [side, `bedWall${s}`]);
   // lamp edges and the headlamp / orange split
   line([`le0${s}`, `le1${s}`], [side, `headSide${s}`, `orangeSide${s}`], true);
@@ -200,13 +255,21 @@ for (const s of ['L', 'R']) {
 }
 // across the truck
 line(['fbL', 'fbR'], ['front', 'under']);
-line(['ftL', 'ftR'], ['front', 'hood']);
-line(['rbL', 'rbR'], ['rear', 'under']);
-line(['rtL', 'rtR'], ['rear', 'gateIn']);
-line(['kwL', 'kwR'], ['wind', 'hood']);
+line(['ftL', 'ftR'], ['front', 'hoodF']);
+line(['hcL', 'hcR'], ['hoodF', 'hoodR'], true);
+line(['gbL', 'gbR'], ['rear']);
+line(['gtL', 'gtR'], ['rear', 'gateIn']);
+line(['rbL', 'rbR'], ['under']);
+line(['kwL', 'kwR'], ['wind', 'hoodR']);
 line(['kfL', 'kfR'], ['wind', 'roof']);
 line(['krL', 'krR'], ['roof', 'backWindow']);
 line(['kcL', 'kcR'], ['backWindow', 'cabBackLow']);
-line(['bjL', 'bjR'], ['gateIn'], true);
+line(['gjL', 'gjR'], ['gateIn'], true);
+// front: grille frame, slats and middle bar, emblem; the bumpers' edges
+line(['gr0', 'gr1', 'gr2', 'gr3', 'gr0'], ['grille'], false, 0.05);
+SLATS.forEach((z, i) => line([`sl${i}a`, `sl${i}b`], ['grille'], true, 0.03, '#3c3c3c'));
+line(['gbar0', 'gbar1'], ['grille'], true, 0.045, '#3c3c3c');
+line(['em0', 'em1', 'em2', 'em3', 'em0'], ['emblem'], true, 0.025);
+for (const p of ['BF', 'BR']) line([`${p}TL`, `${p}TR`, `${p}BR`, `${p}BL`, `${p}TL`], [`bumper${p[1]}`], false, 0.06);
 
 export const VERTS = V;

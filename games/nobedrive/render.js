@@ -15,8 +15,11 @@
 
 const FOCAL = 343; // 70 degree field of view across the 480 px stage
 const NEAR = 0.5; // near clipping plane (metres)
-const CLIP_X = 300; // screen clipping rectangle (bigger than the stage: stamps can go 720 px wide)
-const CLIP_Y = 232;
+// screen clipping rectangle: a little bigger than the stage, and no bigger, because Scratch will not
+// draw a costume over 1.5 stages wide: a triangle costume's hypotenuse can be at most 679 px, so
+// every side of a triangle drawn (at most this rectangle's diagonal, 650 px) has to stay under it
+const CLIP_X = 258;
+const CLIP_Y = 198;
 // draw distances: set by the quality level (setQuality); the game lowers it when frames run slow
 let quality = 2;
 let drawFar = 165; // solids fade out between fadeFrom and drawFar
@@ -81,6 +84,11 @@ let nTree = 0;
 let nTri = 0;
 let nClip = 0;
 let triBase = 2; // costume of angle 0 in the current colour set
+let triBaseS = 2; // ... in its small-triangle set
+let triRgb = 0; // the colour as a pen colour (tiny triangles are pen strokes) ...
+let triShade = 0; // ... and its brightness change
+const SMALL_TRI = 48; // hypotenuses (px) under this use the small-triangle costumes
+const MIN_TRI = 4.8; // ... and under this are too small to stamp
 
 function setCamera(x, y, z, yaw, pitch) {
   camX = x;
@@ -120,7 +128,7 @@ function tri(x1, y1, x2, y2, x3, y3) {
   const vx = x3 - x1;
   const vy = y3 - y1;
   const s = ux * vy - uy * vx;
-  if (s > 5) {
+  if (s > 0.5) {
     const d12 = ux * ux + uy * uy;
     const d13 = vx * vx + vy * vy;
     const d23 = (x3 - x2) * (x3 - x2) + (y3 - y2) * (y3 - y2);
@@ -130,34 +138,72 @@ function tri(x1, y1, x2, y2, x3, y3) {
   }
 }
 
+/** A triangle too small to stamp: a pen stroke along its longest side BC, lifted half way towards A
+ * and as thick as the triangle is high (a thin sliver stays a thin bar). */
+function tinyTri(ax, ay, bx, by, cx, cy, s, dbc) {
+  const d = triShade * 2.55;
+  const r = Math.max(0, Math.min(255, Math.floor(triRgb / 65536) + d));
+  const g = Math.max(0, Math.min(255, (Math.floor(triRgb / 256) % 256) + d));
+  const b = Math.max(0, Math.min(255, (triRgb % 256) + d));
+  setPenColor(rgb(r, g, b));
+  const h = s / Math.sqrt(dbc);
+  // half the way from A's foot on BC to A
+  const t = ((ax - bx) * (cx - bx) + (ay - by) * (cy - by)) / dbc;
+  const ox = (ax - bx - t * (cx - bx)) * 0.5;
+  const oy = (ay - by - t * (cy - by)) * 0.5;
+  setPenSize(h + 0.5);
+  switchCostume(C_BIG);
+  goToXY(bx + ox, by + oy);
+  penDown();
+  goToXY(cx + ox, cy + oy);
+  penUp();
+  drawCalls++;
+}
+
 /** A, B, C counter-clockwise with BC the longest side; dab = |AB|^2, dca = |CA|^2, dbc = |BC|^2,
  * s = twice the area. Two right-triangle stamps: one on AB, one on CA. */
 function triCore(ax, ay, bx, by, cx, cy, s, dab, dca, dbc) {
+  if (dbc < 36) {
+    tinyTri(ax, ay, bx, by, cx, cy, s, dbc);
+    return;
+  }
   // the angles at B and C (law of cosines: 2 (A - B).(C - B) = dab + dbc - dca)
   const beta = atand((s + s) / (dab + dbc - dca));
   const gamma = atand((s + s) / (dca + dbc - dab));
   // Scratch direction of B -> C, turned half way round
   let e = -90 - atand((cy - by) / (cx - bx));
   if (cx < bx) e += 180;
-  switchCostume(C_BIG);
-  goToXY(ax, ay);
-  switchCostume(triBase + Math.round((90 - beta) / TRI_STEP));
-  setSize(Math.sqrt(dab));
-  pointInDirection(e - beta);
-  stamp();
-  switchCostume(C_BIG);
-  goToXY(cx, cy);
-  switchCostume(triBase + Math.round(gamma / TRI_STEP));
-  setSize(Math.sqrt(dca));
-  pointInDirection(e + gamma);
-  stamp();
+  const lab = Math.sqrt(dab);
+  const lca = Math.sqrt(dca);
+  if (lab > MIN_TRI) {
+    switchCostume(C_BIG);
+    goToXY(ax, ay);
+    if (lab < SMALL_TRI) switchCostume(triBaseS + Math.round((90 - beta) / TRIS_STEP));
+    else switchCostume(triBase + Math.round((90 - beta) / TRI_STEP));
+    setSize(lab);
+    pointInDirection(e - beta);
+    stamp();
+  }
+  if (lca > MIN_TRI) {
+    switchCostume(C_BIG);
+    goToXY(cx, cy);
+    if (lca < SMALL_TRI) switchCostume(triBaseS + Math.round(gamma / TRIS_STEP));
+    else switchCostume(triBase + Math.round(gamma / TRI_STEP));
+    setSize(lca);
+    pointInDirection(e + gamma);
+    stamp();
+  }
   drawCalls += 2;
   nTri++;
 }
 
-/** Colour for the next triangles: costume set, colour effect, brightness effect. */
-function paint(base, hue, bright) {
+/** Colour for the next triangles: costume set, colour effect, brightness effect; and the same
+ * colour for the pen (its RGB before shading, and the shading) for triangles too small to stamp. */
+function paint(base, hue, bright, rgbc, shade) {
   triBase = base;
+  triBaseS = C_TRIS + ((base - C_TRI_WHITE) / TRI_COUNT) * TRIS_COUNT;
+  triRgb = rgbc;
+  triShade = shade;
   setEffect('color', hue);
   setEffect('brightness', bright);
 }
@@ -321,10 +367,13 @@ const ncx = []; // body nodes in camera space (nobe mode)
 const ncy = [];
 const ncz = [];
 const qvis = []; // quad faces the camera
+const qflip = []; // two-sided quad seen from its back: drawn the other way round
+let beamView = 0; // beam camera: 0 off, 1 beams over the truck, 2 beams only
 const qlit = []; // quad's sunlight (-1..1)
 const ohead = []; // outlines drawn after quad q this frame: first outline (1-based, 0 = none)
 const onext = []; // ... and the next one after outline o
 let truckRigid = false;
+let partsRigid = false; // rigid mode with every part in place: the parts move with the body too
 let m00 = 1; // rigid frame -> camera space: M v + mt
 let m01 = 0;
 let m02 = 0;
@@ -378,6 +427,7 @@ function truckRenderInit() {
   tqcz.length = 0;
   for (let q = 0; q < TQ_COUNT; q++) {
     qvis.push(0);
+    qflip.push(0);
     qlit.push(0);
     ohead.push(0);
     tqnx.push(TQ_NX[q]);
@@ -390,7 +440,7 @@ function truckRenderInit() {
   ncx.length = 0;
   ncy.length = 0;
   ncz.length = 0;
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < VN_COUNT + PN_COUNT; i++) {
     ncx.push(0);
     ncy.push(0);
     ncz.push(1);
@@ -451,7 +501,7 @@ function tvert(v) {
     let x = 0;
     let y = 0;
     let z = 0;
-    if (truckRigid) {
+    if (truckRigid && (TV_DYN[v] === 0 || partsRigid)) {
       const a = tvx[v];
       const b = tvy[v];
       const c = tvz[v];
@@ -485,6 +535,7 @@ function tvert(v) {
 /** Where the truck is this frame: its frame relative to the camera, which faces see us. */
 function poseTruck() {
   truckRigid = rigid;
+  partsRigid = rigid && !gateOpen && boltsTorn === 0 && partSettle === 0;
   let rx = mrx;
   let ry = mry;
   let rz = mrz;
@@ -497,16 +548,19 @@ function poseTruck() {
   let ox2 = mcx;
   let oy2 = mcy;
   let oz2 = mcz;
-  if (truckRigid) {
-    if (tvVersion !== shapeVersion) rebuildTruckShape();
-  } else {
-    // nobe mode: the nodes in camera space; the frame from the floor nodes
-    for (let i = 0; i < bodyCount; i++) {
+  // the nodes in camera space (nobe mode poses every vertex from them; rigid mode the loose parts')
+  if (!partsRigid || beamView > 0) {
+    for (let i = 0; i < nodeCount + partCount; i++) {
       toCamera(px[i], py[i], pz[i]);
       ncx[i] = kx;
       ncy[i] = ky;
       ncz[i] = kz;
     }
+  }
+  if (truckRigid) {
+    if (tvVersion !== shapeVersion) rebuildTruckShape();
+  } else {
+    // nobe mode: the frame from the floor nodes
     rx = rgtX;
     ry = rgtY;
     rz = rgtZ;
@@ -561,7 +615,27 @@ function poseTruck() {
     // (the same test as the screen winding in tri(), so an outline is never drawn for a face that
     // is not; in nobe mode it uses the rest shape, close enough for a slightly bent body)
     qvis[q] = 0;
-    if ((cx - qx2) * nx + (cy - qy2) * ny + (cz - qz2) * nz > 0) qvis[q] = 1;
+    qflip[q] = 0;
+    if (TQ_DYN[q] > 0 && !partsRigid) {
+      // on a part (it moves on its own): which way it faces on the screen
+      const a = TQ_A[q] - 1;
+      const b = TQ_B[q] - 1;
+      const c = TQ_C[q] - 1;
+      const d = TQ_D[q] - 1;
+      tvert(a);
+      tvert(b);
+      tvert(c);
+      tvert(d);
+      let area = 1;
+      if (tcz[a] >= NEAR && tcz[b] >= NEAR && tcz[c] >= NEAR && tcz[d] >= NEAR) {
+        area = (tsx[c] - tsx[a]) * (tsy[d] - tsy[b]) - (tsy[c] - tsy[a]) * (tsx[d] - tsx[b]);
+      }
+      if (area > 0) qvis[q] = 1;
+      else if (TQ_DYN[q] === 2) {
+        qvis[q] = 1;
+        qflip[q] = 1;
+      }
+    } else if ((cx - qx2) * nx + (cy - qy2) * ny + (cz - qz2) * nz > 0) qvis[q] = 1;
     qlit[q] = nx * sx + ny * sy + nz * sz;
     ohead[q] = 0;
   }
@@ -587,15 +661,21 @@ function poseTruck() {
 
 function drawQuad(q) {
   const a = TQ_A[q] - 1;
-  const b = TQ_B[q] - 1;
+  let b = TQ_B[q] - 1;
   const c = TQ_C[q] - 1;
-  const d = TQ_D[q] - 1;
+  let d = TQ_D[q] - 1;
   tvert(a);
   tvert(b);
   tvert(c);
   tvert(d);
   const m = TQ_MAT[q] - 1;
-  paint(TM_COS[m], TM_HUE[m], TM_BRIGHT[m] + TM_SHADE[m] * qlit[q]);
+  paint(TM_COS[m], TM_HUE[m], TM_BRIGHT[m] + TM_SHADE[m] * qlit[q], TM_RGB[m], TM_SHADE[m] * qlit[q]);
+  if (qflip[q] === 1) {
+    // a two-sided part seen from behind: the same quad, wound the other way
+    const t = b;
+    b = d;
+    d = t;
+  }
   if (tok[a] + tok[b] + tok[c] + tok[d] === 4) {
     tri(tsx[a], tsy[a], tsx[b], tsy[b], tsx[c], tsy[c]);
     tri(tsx[a], tsy[a], tsx[c], tsy[c], tsx[d], tsy[d]);
@@ -610,9 +690,8 @@ function drawQuad(q) {
   if (ohead[q] > 0) drawEdges(q);
 }
 
-/** The outlines that go after quad q: black pen polylines (the costume's 5 px strokes = 0.1 m). */
+/** The outlines that go after quad q: pen polylines (black ones: the costume's 5 px strokes). */
 function drawEdges(q) {
-  setPenColor(rgb(0, 0, 0));
   switchCostume(C_BIG);
   let o = ohead[q];
   while (o > 0) {
@@ -626,7 +705,8 @@ function drawEdges(q) {
     }
     if (front) {
       const v0 = TOP[p0 - 1] - 1;
-      setPenSize((FOCAL * 0.085) / tcz[v0] + 0.6);
+      setPenColor(TO_RGB[o - 1]);
+      setPenSize((FOCAL * TO_W[o - 1]) / tcz[v0] + 0.6);
       goToXY(tsx[v0], tsy[v0]);
       penDown();
       for (let k = p0 + 1; k < end; k++) {
@@ -710,6 +790,13 @@ function drawWheel(w) {
 /** The whole truck, in an order that is right from every usual angle. */
 function drawTruck() {
   poseTruck();
+  if (beamView === 2) {
+    // beams only (and the wheels)
+    clearEffects();
+    for (let w = 0; w < wheelCount; w++) drawWheel(w);
+    drawBeams();
+    return;
+  }
   drawGroup(0); // underside
   clearEffects();
   for (let w = 0; w < wheelCount; w++) {
@@ -727,6 +814,64 @@ function drawTruck() {
     }
   }
   drawGroup(5); // cab and hood
+  if (beamView === 1) drawBeams();
+}
+
+/** The beam camera: the node-beam truck as pen lines. Beams go from green to red with their
+ * stress (stretch now, and how far they have bent), springs are blue, the parts' links grey. */
+function drawBeams() {
+  switchCostume(C_BIG);
+  for (let i = 0; i < beamCount; i++) {
+    const a = ba[i] - 1;
+    const b = bb[i] - 1;
+    if (ncz[a] > NEAR && ncz[b] > NEAR) {
+      const dx = px[b] - px[a];
+      const dy = py[b] - py[a];
+      const dz = pz[b] - pz[a];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      let t = (Math.abs(d - bl[i]) / bl[i]) * 60 + (Math.abs(bl[i] - bl0[i]) / bl0[i]) * 12;
+      if (t > 1) t = 1;
+      let r = 510 * t;
+      if (r > 255) r = 255;
+      let g = 510 * (1 - t);
+      if (g > 225) g = 225;
+      setPenColor(rgb(r, g, 40));
+      beamLine(a, b, 0.035);
+    }
+  }
+  setPenColor(rgb(70, 150, 255));
+  for (let i = 0; i < springCount; i++) {
+    if (salive[i] === 1) beamLine(sa[i] - 1, sb[i] - 1, 0.05);
+  }
+  for (let k = 0; k < linkCount; k++) {
+    if (lon[k] === 1 && lkind[k] !== 1 && lkind[k] !== 4) {
+      setPenColor(rgb(200, 200, 210));
+      if (lkind[k] >= 2) setPenColor(rgb(255, 200, 60)); // latches and bolts
+      beamLine(la[k] - 1, lb[k] - 1, 0.025);
+    }
+  }
+  // the nodes
+  setPenColor(rgb(255, 255, 255));
+  for (let i = 0; i < nodeCount + partCount; i++) {
+    if (ncz[i] > NEAR) {
+      setPenSize((FOCAL * 0.09) / ncz[i] + 1);
+      goToXY((FOCAL * ncx[i]) / ncz[i], (FOCAL * ncy[i]) / ncz[i]);
+      penDown();
+      penUp();
+    }
+  }
+}
+
+/** A pen line between nodes a and b (their camera positions in ncx...), width w metres. */
+function beamLine(a, b, w) {
+  if (ncz[a] > NEAR && ncz[b] > NEAR) {
+    setPenSize((FOCAL * w * 2) / (ncz[a] + ncz[b]) + 0.8);
+    goToXY((FOCAL * ncx[a]) / ncz[a], (FOCAL * ncy[a]) / ncz[a]);
+    penDown();
+    goToXY((FOCAL * ncx[b]) / ncz[b], (FOCAL * ncy[b]) / ncz[b]);
+    penUp();
+    drawCalls += 2;
+  }
 }
 
 /** The truck's shadow: a quad on the ground under it, in a darker shade of the ground there
@@ -742,7 +887,7 @@ function drawShadow() {
     const sx = carX + upX * 0.6;
     const sy = carY + upY * 0.6;
     // fainter as the truck rises
-    paint(groundCos, groundHue, groundBright - 24 * (1 - lift / 5));
+    paint(groundCos, groundHue, groundBright - 24 * (1 - lift / 5), groundRgb, -24 * (1 - lift / 5));
     polyStart();
     toCamera(sx - fx - rx, sy - fy - ry, 0.03);
     polyAdd(kx, ky, kz);
@@ -787,6 +932,7 @@ let truckDepth = 0;
 let groundCos = 0;
 let groundHue = 53;
 let groundBright = -21;
+let groundRgb = 0x74ad4c;
 
 function worldRenderInit() {
   wcx.length = 0;
@@ -917,9 +1063,10 @@ function drawFlat(f) {
       groundCos = FL_COS[f];
       groundHue = FL_HUE[f];
       groundBright = FL_BRIGHT[f];
+      groundRgb = FL_RGB[f];
     }
   }
-  paint(FL_COS[f], FL_HUE[f], FL_BRIGHT[f]);
+  paint(FL_COS[f], FL_HUE[f], FL_BRIGHT[f], FL_RGB[f], 0);
   polyStart();
   for (let k = FL_V0[f]; k < FL_V0[f] + FL_VN[f]; k++) {
     toCamera(FV_X[k - 1], FV_Y[k - 1], 0.02);
@@ -937,7 +1084,7 @@ function drawSolid(s, depth) {
   for (let f = f0; f < f0 + SO_FN[s]; f++) {
     // faces that look at the camera
     if (SF_NX[f - 1] * camX + SF_NY[f - 1] * camY + SF_NZ[f - 1] * camZ > SF_D[f - 1]) {
-      paint(SF_COS[f - 1], SF_HUE[f - 1], SF_BRIGHT[f - 1]);
+      paint(SF_COS[f - 1], SF_HUE[f - 1], SF_BRIGHT[f - 1], SF_RGB[f - 1], 0);
       const k0 = SF_V0[f - 1];
       const end = k0 + SF_VN[f - 1];
       let ok = 0;
@@ -1100,6 +1247,7 @@ function drawWorld() {
   groundCos = C_TRI_PASTEL; // grass, unless a patch under the truck is drawn
   groundHue = 53;
   groundBright = -21;
+  groundRgb = 0x74ad4c;
   // ground patches (the big ones are always checked), then the painted lines on them
   for (let k = 0; k < BIG_FLATS.length; k++) {
     const i = BIG_FLATS[k] - 1;

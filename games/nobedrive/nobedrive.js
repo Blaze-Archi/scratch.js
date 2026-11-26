@@ -12,7 +12,8 @@ import {
   VS_COUNT, VS_H, VS_B, VS_K, VS_D, VS_PRE, VS_BUMP, VS_DROOP, VW_COUNT, VW_N, VW_STEER, VW_DRIVE, VW_R, VW_GRIP, VW_SIDE,
   ENG_PEAK, ENG_IDLE, ENG_REDLINE, ENG_STALL, ENG_GEARS, ENG_REVERSE, ENG_FINAL, ENG_BRAKE, WHEEL_R, TRUCK_OZ,
   TV_COUNT, TV_X, TV_Y, TV_Z, TV_P0, TV_PN, TP_N, TP_W, TQ_COUNT, TQ_A, TQ_B, TQ_C, TQ_D, TQ_NX, TQ_NY, TQ_NZ,
-  TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF, TO_DETAIL,
+  TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TQ_DYN, TV_DYN, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF, TO_DETAIL, TO_W, TO_RGB,
+  PN_COUNT, PN_X, PN_Y, PN_Z, PL_COUNT, PL_A, PL_B, PL_KIND, PL_LEN,
   TM_COS, TM_HUE, TM_BRIGHT, TM_SHADE,
   BIG_FLATS, FL_COUNT, FL_V0, FL_VN, FV_X, FV_Y, FL_CX, FL_CY, FL_R, FL_COS, FL_HUE, FL_BRIGHT,
   LN_AX, LN_AY, LN_BX, LN_BY, LN_W, LN_R,
@@ -20,8 +21,8 @@ import {
   SO_CX, SO_CY, SO_CZ, SO_R, SO_FLAT, TR_X, TR_Y, TR_COS, TR_S, TREE_PXM,
   RG_X0, RG_CELL, RG_N, RG_START, RG_ITEM, RG_REACH, PG_X0, PG_N, PG_START, PG_ITEM,
   SPAWN_X, SPAWN_Y, SPAWN_HEADING, SPOT_X, SPOT_Y, SPOT_H, MAP_LIMIT,
-  C_BIG, C_TRI_WHITE, FONT_R, TRI_STEP, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
-  C_PANEL, C_JOY_BASE, C_JOY_KNOB, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_BTN_ORBIT, C_BTN_ORBIT_ON, C_SKY_ORBIT, C_MINIMAP, C_BIGMAP, C_TITLE, C_HELP,
+  C_BIG, C_TRI_WHITE, FONT_R, TRI_STEP, TRI_COUNT, C_TRIS, TRIS_STEP, TRIS_COUNT, TM_RGB, FL_RGB, SF_RGB, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
+  C_PANEL, C_JOY_BASE, C_JOY_KNOB, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_BTN_ORBIT, C_BTN_ORBIT_ON, C_BTN_SLOW, C_BTN_SLOW_ON, C_BTN_BEAM, C_BTN_BEAM_ON, C_BTN_GATE, C_BTN_GATE_ON, C_SKY_ORBIT, C_GRASS_ORBIT, C_MINIMAP, C_BIGMAP, C_TITLE, C_HELP,
   MAP_PX, MAP_BIG, SUN_X, SUN_Y, SUN_Z,
 } from './gen/data.js';
 import { NOBE_COSTUMES, NOBE_BACKDROPS } from './gen/costumes.js';
@@ -44,6 +45,7 @@ const JOY_HOME_X = -150; // touch joystick: where it waits, its reach (px), and 
 const JOY_HOME_Y = -100;
 const JOY_R = 52;
 const JOY_TOP = 100;
+const SLOW_MO = 0.25; // slow motion: time runs at a quarter
 const ORBIT_DIST = 9; // orbit camera: distance (m) and pitch range (degrees down)
 const ORBIT_PITCH_MIN = 2;
 const ORBIT_PITCH_MAX = 40;
@@ -213,6 +215,9 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     }
     for (let i = 0; i < VS_COUNT; i++) addSpring(VS_H[i], VS_B[i], VS_K[i], VS_D[i], VS_PRE[i], VS_BUMP[i], VS_DROOP[i]);
     for (let i = 0; i < VW_COUNT; i++) addWheel(VW_N[i], VW_STEER[i], VW_DRIVE[i], VW_R[i], VW_GRIP[i]);
+    // parts: hood crease, tailgate, bumpers
+    for (let i = 0; i < PN_COUNT; i++) addPartNode(x + PN_X[i] * c + PN_Y[i] * s, y - PN_X[i] * s + PN_Y[i] * c, PN_Z[i] + lift);
+    for (let i = 0; i < PL_COUNT; i++) addLink(PL_A[i], PL_B[i], PL_KIND[i], PL_LEN[i]);
     setSubsteps(3);
     carFrame();
     gear = 1;
@@ -328,12 +333,31 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
 
   /** Touch buttons (top right): RESET, CAM, MAP, HORN. */
   function press(mx, my) {
-    if (my > 140 && mx > -4) {
+    if (my > 146 && mx > -4) {
       if (mx > 178) resetHere();
       else if (mx > 116) nextCamera();
       else if (mx > 54) showMap = !showMap;
       else toggleOrbit();
+    } else if (my > 112 && mx > 56) {
+      if (mx > 178) toggleGate();
+      else if (mx > 116) toggleBeams();
+      else toggleSlow();
     } else if (!started) start();
+  }
+
+  function toggleSlow() {
+    if (timeScale < 1) setTimeScale(1);
+    else setTimeScale(SLOW_MO);
+  }
+
+  /** Beam view: off, beams over the truck, beams only. */
+  function toggleBeams() {
+    beamView = (beamView + 1) % 3;
+  }
+
+  function toggleGate() {
+    setGate(!gateOpen);
+    mech('clunk', 60);
   }
 
   /** Orbit camera on or off: it starts from where the camera is now. */
@@ -375,7 +399,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       ws += wspin[w];
       if (wtouch[w] > 0) touching++;
     }
-    wheelSpeed = Math.abs(ws / wheelCount) * 30;
+    wheelSpeed = (Math.abs(ws / wheelCount) * 30) / timeScale; // (slow motion: shorter frames)
     grounded = touching > 1;
     let ratio = ENG_REVERSE;
     if (gear > 0) ratio = ENG_GEARS[gear - 1];
@@ -523,7 +547,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     // minimap: the truck as a dot
     if (!showMap) {
       const mx = 168;
-      const my = touchMode ? 74 : 112;
+      const my = touchMode ? 50 : 112;
       stampAt(C_MINIMAP, mx, my);
       setPenColor(rgb(255, 60, 40));
       setPenSize(5);
@@ -549,8 +573,17 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       stampAt(C_BTN_MAP, 88, 162);
       if (orbitOn) stampAt(C_BTN_ORBIT_ON, 28, 162);
       else stampAt(C_BTN_ORBIT, 28, 162);
+      if (timeScale < 1) stampAt(C_BTN_SLOW_ON, 88, 128);
+      else stampAt(C_BTN_SLOW, 88, 128);
+      if (beamView > 0) stampAt(C_BTN_BEAM_ON, 148, 128);
+      else stampAt(C_BTN_BEAM, 148, 128);
+      if (gateOpen) stampAt(C_BTN_GATE_ON, 208, 128);
+      else stampAt(C_BTN_GATE, 208, 128);
     }
-    if (orbitOn && !touchMode) drawText('ORBIT CAM - DRAG TO LOOK', -232, 170);
+    if (!touchMode) {
+      if (orbitOn) drawText('ORBIT CAM - DRAG TO LOOK', -232, 170);
+      if (timeScale < 1) drawText('SLOW MOTION', -232, 152);
+    }
     if (!started) stampAt(C_TITLE, 0, 30);
     if (paused) stampAt(C_HELP, 0, 0);
   }
@@ -651,6 +684,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       // sky and grass for any pitch (they cover the backdrop)
       clearEffects();
       stampAt(C_SKY_ORBIT, 0, FOCAL * tand(camPitch));
+      stampAt(C_GRASS_ORBIT, 0, FOCAL * tand(camPitch));
     }
     if (dbg % 2 < 1) drawHills();
     if (dbg % 4 < 2) drawWorld();
@@ -703,6 +737,9 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     paused = !paused;
   });
   whenKeyPressed('o', () => toggleOrbit());
+  whenKeyPressed('l', () => toggleSlow());
+  whenKeyPressed('b', () => toggleBeams());
+  whenKeyPressed('g', () => toggleGate());
   whenKeyPressed('q', () => {
     camOrbit -= 45;
     orbYaw -= 45;
@@ -720,6 +757,11 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     camOrbit = 0;
     touchMode = false;
     grab = 0;
+    // orbit camera, slow motion and the beam view start off
+    orbitOn = false;
+    orbYaw = 0;
+    beamView = 0;
+    timeScale = 1;
     setRotationStyle('all around');
     setupWorldPhysics();
     setQuality(2);

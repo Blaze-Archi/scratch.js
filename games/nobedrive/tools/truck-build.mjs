@@ -3,7 +3,7 @@
 //   - quads wound to face outwards, split into triangles, with rest normals
 //   - outline polylines with the faces next to them (quad indices)
 import { buildVehicle } from './car.js';
-import { VERTS, QUADS, OUTLINES, MATERIALS } from './truck-mesh.js';
+import { VERTS, QUADS, OUTLINES, MATERIALS, PINS } from './truck-mesh.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -65,7 +65,17 @@ export function buildTruck() {
   const veh = buildVehicle();
   const names = Object.keys(VERTS);
   const index = new Map(names.map((n, i) => [n, i]));
-  const verts = names.map((n) => ({ name: n, p: VERTS[n], pin: pin(VERTS[n], veh.nodes, veh.bodyNodes) }));
+  // nodes: body, hubs, then the parts; vertices on parts are pinned by hand (PINS)
+  const allNodes = [...veh.nodes, ...veh.partNodes];
+  const nodeIndex = (n) => {
+    const i = allNodes.findIndex((m) => m.name === n);
+    if (i < 0) throw new Error(`no node ${n}`);
+    return i;
+  };
+  const verts = names.map((n) => {
+    const pins = PINS[n] ? PINS[n].map(([node, w]) => [nodeIndex(node), w]) : pin(VERTS[n], veh.nodes, veh.bodyNodes);
+    return { name: n, p: VERTS[n], pin: pins, dyn: pins.some(([i]) => i >= veh.nodes.length) };
+  });
   const tris = [];
   const quads = QUADS.map((f, qi) => {
     let ids = f.q.map((n) => index.get(n));
@@ -84,7 +94,9 @@ export function buildTruck() {
     const split = d02 <= d13 ? [[0, 1, 2], [0, 2, 3]] : [[0, 1, 3], [1, 2, 3]];
     const first = tris.length;
     for (const t of split) tris.push({ v: t.map((k) => ids[k]), quad: qi, mat: f.mat });
-    return { id: f.id, ids, n, center, mat: f.mat, group: f.group, tris: [first, tris.length] };
+    // on a part: posed every frame and tested for facing on the screen (two-sided: always drawn)
+    const dyn = ids.some((i) => verts[i].dyn) ? (f.twoSided ? 2 : 1) : 0;
+    return { id: f.id, ids, n, center, mat: f.mat, group: f.group, dyn, tris: [first, tris.length] };
   });
   // quads must come grouped, in draw order
   const order = ['under', 'bed', 'side', 'body', 'arch', 'cab'];
@@ -101,6 +113,8 @@ export function buildTruck() {
     }),
     faces: o.faces.map(faceIndex),
     detail: !!o.detail,
+    w: o.w,
+    rgb: o.rgb,
   }));
   return { veh, verts, quads, tris, outlines, materials: MATERIALS };
 }

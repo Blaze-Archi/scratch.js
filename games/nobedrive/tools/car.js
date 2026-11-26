@@ -50,6 +50,54 @@ export const NODES = [
   ['HRL', -TRACK, RHY, HZ, 45], ['HRR', TRACK, RHY, HZ, 45],
 ];
 export const BODY_NODES = 20; // the first 20 nodes are the body, the rest are hubs
+
+// ------------------------------------------------------------------ parts
+// Light pieces on their own nodes, after the hubs, solved once per frame against the body (in both
+// modes, so they keep moving when the body is rigid). Link kinds: 'link' keeps its length, 'cable'
+// only pulls (a maximum length), 'latch' holds the two nodes together until it pops, 'bolt' keeps its
+// length until a hard jerk tears it (then every bolt of that node goes: that corner comes loose),
+// 'strut' only pushes (a minimum length).
+export const HOOD_CREASE_Y = +((FY + AY) / 2).toFixed(4);
+export const GATE_HINGE_Z = FRAME;
+export const GATE_OPEN = +Math.hypot(BELT - FRAME, BELT - FRAME).toFixed(4); // cable: the gate stops level
+export const BUMPER_W = 0.93;
+export const BUMPER_F_TOP = 0.6;
+export const BUMPER_F_BOT = 0.4;
+export const BUMPER_R_TOP = 0.56;
+export const BUMPER_R_BOT = 0.4;
+export const PART_NODES = [
+  // the hood's crease: when the front is pushed back, the hood folds up here
+  ['HCL', -HALF_W, HOOD_CREASE_Y, BELT + 0.03], ['HCR', HALF_W, HOOD_CREASE_Y, BELT + 0.03],
+  // the tailgate's top corners (it hinges on the tail floor nodes)
+  ['GL', -HALF_W, RY, BELT], ['GR', HALF_W, RY, BELT],
+  // bumpers: a plate on four nodes each, bolted to the frame ends
+  ['BFTL', -BUMPER_W, FY + 0.07, BUMPER_F_TOP], ['BFTR', BUMPER_W, FY + 0.07, BUMPER_F_TOP],
+  ['BFBL', -BUMPER_W, FY + 0.07, BUMPER_F_BOT], ['BFBR', BUMPER_W, FY + 0.07, BUMPER_F_BOT],
+  ['BRTL', -BUMPER_W, RY - 0.07, BUMPER_R_TOP], ['BRTR', BUMPER_W, RY - 0.07, BUMPER_R_TOP],
+  ['BRBL', -BUMPER_W, RY - 0.07, BUMPER_R_BOT], ['BRBR', BUMPER_W, RY - 0.07, BUMPER_R_BOT],
+];
+// a bumper: the plate's edges and diagonals, and two bolts from each corner to the frame
+const bumper = (p, ring) => [
+  [`${p}TL`, `${p}TR`, 'link'], [`${p}BL`, `${p}BR`, 'link'], [`${p}TL`, `${p}BL`, 'link'],
+  [`${p}TR`, `${p}BR`, 'link'], [`${p}TL`, `${p}BR`, 'link'], [`${p}TR`, `${p}BL`, 'link'],
+  [`${p}TL`, `${ring}Lu`, 'bolt'], [`${p}TL`, `${ring}Ll`, 'bolt'], [`${p}BL`, `${ring}Ll`, 'bolt'], [`${p}BL`, `${ring}Rl`, 'bolt'],
+  [`${p}TR`, `${ring}Ru`, 'bolt'], [`${p}TR`, `${ring}Rl`, 'bolt'], [`${p}BR`, `${ring}Rl`, 'bolt'], [`${p}BR`, `${ring}Ll`, 'bolt'],
+];
+export const PART_LINKS = [
+  // hood halves: crease to the front corners and the windshield base, and across
+  ...['HCL', 'HCR'].flatMap((c) => ['FLu', 'FRu', 'ALu', 'ARu'].map((b) => [c, b, 'link'])),
+  ['HCL', 'HCR', 'link'],
+  // struts down to the frame: the crease can rise (a fold) but not sag
+  ...['HCL', 'HCR'].flatMap((c) => ['FLl', 'FRl', 'ALl', 'ARl'].map((b) => [c, b, 'strut'])),
+  // tailgate: hinged on the tail floor, held shut by the latches, held level by the cables when open
+  ...['GL', 'GR'].flatMap((c) => ['RLl', 'RRl'].map((b) => [c, b, 'link'])),
+  ['GL', 'GR', 'link'],
+  ['GL', 'RLu', 'latch'], ['GR', 'RRu', 'latch'],
+  ['GL', 'RLu', 'cable', GATE_OPEN], ['GR', 'RRu', 'cable', GATE_OPEN],
+  // bumpers: front on the front frame end, rear on the tail
+  ...bumper('BF', 'F'),
+  ...bumper('BR', 'R'),
+];
 export const MATCHED_NODES = 8; // body nodes matched every substep in rigid mode
 export const WHEEL_R = +(20.68 * PX).toFixed(3);
 export { CAB_W, ROOF_W, TRACK };
@@ -157,7 +205,20 @@ export function buildVehicle() {
   const lam = solve(CCt, rhs);
   const rigidMass = m0.map((m, k) => m + Cm.reduce((a, row, i) => a + row[k] * lam[i], 0));
   if (rigidMass.some((m) => m <= 0)) throw new Error(`rigid masses must be positive: ${rigidMass}`);
-  return { nodes, beams, springs, wheels, engine: ENGINE, bodyNodes: BODY_NODES, matchedNodes: MATCHED_NODES, rigidMass, com, frontShare };
+  // parts: their nodes come after the hubs
+  const partNodes = PART_NODES.map(([name, x, y, z]) => ({ name, x, y, z }));
+  const withParts = [...nodes, ...partNodes];
+  const P = (name) => {
+    const i = withParts.findIndex((n) => n.name === name);
+    if (i < 0) throw new Error(`unknown node ${name}`);
+    return i;
+  };
+  const partLinks = PART_LINKS.map(([a, b, kind, len]) => {
+    const A = withParts[P(a)], B = withParts[P(b)];
+    const rest = kind === 'latch' ? 0 : len ?? Math.hypot(A.x - B.x, A.y - B.y, A.z - B.z);
+    return { a: P(a), b: P(b), kind, len: +rest.toFixed(4) };
+  });
+  return { nodes, beams, springs, wheels, engine: ENGINE, bodyNodes: BODY_NODES, matchedNodes: MATCHED_NODES, rigidMass, com, frontShare, partNodes, partLinks };
 }
 
 function solve(A, b) {
