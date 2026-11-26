@@ -322,6 +322,8 @@ const ncy = [];
 const ncz = [];
 const qvis = []; // quad faces the camera
 const qlit = []; // quad's sunlight (-1..1)
+const ohead = []; // outlines drawn after quad q this frame: first outline (1-based, 0 = none)
+const onext = []; // ... and the next one after outline o
 let truckRigid = false;
 let m00 = 1; // rigid frame -> camera space: M v + mt
 let m01 = 0;
@@ -365,6 +367,9 @@ function truckRenderInit() {
   }
   qvis.length = 0;
   qlit.length = 0;
+  ohead.length = 0;
+  onext.length = 0;
+  for (let o = 0; o < TO_COUNT; o++) onext.push(0);
   tqnx.length = 0;
   tqny.length = 0;
   tqnz.length = 0;
@@ -374,6 +379,7 @@ function truckRenderInit() {
   for (let q = 0; q < TQ_COUNT; q++) {
     qvis.push(0);
     qlit.push(0);
+    ohead.push(0);
     tqnx.push(TQ_NX[q]);
     tqny.push(TQ_NY[q]);
     tqnz.push(TQ_NZ[q]);
@@ -552,9 +558,27 @@ function poseTruck() {
       qy2 = TQ_CY[q];
       qz2 = TQ_CZ[q] - TRUCK_OZ;
     }
+    // (the same test as the screen winding in tri(), so an outline is never drawn for a face that
+    // is not; in nobe mode it uses the rest shape, close enough for a slightly bent body)
     qvis[q] = 0;
-    if ((cx - qx2) * nx + (cy - qy2) * ny + (cz - qz2) * nz > -0.08) qvis[q] = 1;
+    if ((cx - qx2) * nx + (cy - qy2) * ny + (cz - qz2) * nz > 0) qvis[q] = 1;
     qlit[q] = nx * sx + ny * sy + nz * sz;
+    ohead[q] = 0;
+  }
+  // each outline goes after the last visible face next to it: faces drawn later hide it where they
+  // cover it (outlines are visited backwards so each face's list comes out in their order)
+  for (let o = TO_COUNT - 1; o >= 0; o--) {
+    if (quality > 0 || TO_DETAIL[o] === 0) {
+      let own = -1;
+      for (let f = TO_F0[o]; f < TO_F0[o] + TO_FN[o]; f++) {
+        const q = TOF[f - 1] - 1;
+        if (qvis[q] === 1 && q > own) own = q;
+      }
+      if (own >= 0) {
+        onext[o] = ohead[own];
+        ohead[own] = o + 1;
+      }
+    }
   }
   sideView = Math.abs(cx) > 0.7 * Math.abs(cy);
   nearSide = 2;
@@ -583,12 +607,43 @@ function drawQuad(q) {
     polyAdd(tcx[d], tcy[d], tcz[d]);
     polyDraw();
   }
+  if (ohead[q] > 0) drawEdges(q);
 }
 
-/** Quads of draw group g (and, for the arches, only the given side). */
-function drawGroup(g, side) {
+/** The outlines that go after quad q: black pen polylines (the costume's 5 px strokes = 0.1 m). */
+function drawEdges(q) {
+  setPenColor(rgb(0, 0, 0));
+  switchCostume(C_BIG);
+  let o = ohead[q];
+  while (o > 0) {
+    const p0 = TO_P0[o - 1];
+    const end = p0 + TO_PN[o - 1];
+    let front = true;
+    for (let k = p0; k < end; k++) {
+      const v = TOP[k - 1] - 1;
+      tvert(v);
+      if (tcz[v] < NEAR) front = false;
+    }
+    if (front) {
+      const v0 = TOP[p0 - 1] - 1;
+      setPenSize((FOCAL * 0.085) / tcz[v0] + 0.6);
+      goToXY(tsx[v0], tsy[v0]);
+      penDown();
+      for (let k = p0 + 1; k < end; k++) {
+        const v = TOP[k - 1] - 1;
+        goToXY(tsx[v], tsy[v]);
+      }
+      penUp();
+      drawCalls += TO_PN[o - 1];
+    }
+    o = onext[o - 1];
+  }
+}
+
+/** The visible quads of draw group g. */
+function drawGroup(g) {
   for (let q = TG_START[g] - 1; q < TG_START[g + 1] - 1; q++) {
-    if (qvis[q] === 1 && (side === 0 || TQ_SIDE[q] === side)) drawQuad(q);
+    if (qvis[q] === 1) drawQuad(q);
   }
 }
 
@@ -652,91 +707,30 @@ function drawWheel(w) {
   }
 }
 
-/** Black outlines (the costume's 5 px strokes = 0.1 m) on edges next to a visible face, each
- * polyline in one pen stroke. */
-function drawOutlines() {
-  setPenColor(rgb(0, 0, 0));
-  switchCostume(C_BIG);
-  for (let o = 0; o < TO_COUNT; o++) {
-    let show = false;
-    if (quality === 0 && TO_DETAIL[o] === 1) continue;
-    for (let f = TO_F0[o]; f < TO_F0[o] + TO_FN[o]; f++) {
-      if (qvis[TOF[f - 1] - 1] === 1) show = true;
-    }
-    if (show) {
-      const p0 = TO_P0[o];
-      const end = p0 + TO_PN[o];
-      let front = true;
-      for (let k = p0; k < end; k++) {
-        const v = TOP[k - 1] - 1;
-        tvert(v);
-        if (tcz[v] < NEAR) front = false;
-      }
-      if (front) {
-        const v0 = TOP[p0 - 1] - 1;
-        setPenSize((FOCAL * 0.085) / tcz[v0] + 0.6);
-        goToXY(tsx[v0], tsy[v0]);
-        penDown();
-        for (let k = p0 + 1; k < end; k++) {
-          const v = TOP[k - 1] - 1;
-          goToXY(tsx[v], tsy[v]);
-        }
-        penUp();
-        drawCalls += TO_PN[o];
-      }
-    }
-  }
-}
-
-function drawLamps() {
-  switchCostume(C_BIG);
-  for (let l = 0; l < TL_COUNT; l++) {
-    let show = false;
-    for (let f = TL_F0[l]; f < TL_F0[l] + TL_FN[l]; f++) {
-      if (qvis[TLF[f - 1] - 1] === 1) show = true;
-    }
-    if (show) {
-      const a = TL_A[l] - 1;
-      const b = TL_B[l] - 1;
-      tvert(a);
-      tvert(b);
-      if (tcz[a] >= NEAR && tcz[b] >= NEAR) {
-        setPenColor(TL_RGB[l]);
-        setPenSize((FOCAL * TL_W[l] * 2) / (tcz[a] + tcz[b]) + 0.6);
-        goToXY(tsx[a], tsy[a]);
-        penDown();
-        goToXY(tsx[b], tsy[b]);
-        penUp();
-        drawCalls += 2;
-      }
-    }
-  }
-}
-
 /** The whole truck, in an order that is right from every usual angle. */
 function drawTruck() {
   poseTruck();
-  drawGroup(0, 0); // underside
+  drawGroup(0); // underside
   clearEffects();
   for (let w = 0; w < wheelCount; w++) {
     if (!(sideView && VW_SIDE[w] === nearSide)) drawWheel(w);
   }
-  drawGroup(1, 0); // bed
-  drawGroup(2, 0); // sides
-  drawGroup(3, 0); // front and tailgate
+  drawGroup(1); // bed
+  drawGroup(2); // sides and their lamps
+  drawGroup(3); // front and tailgate and their lamps
+  drawGroup(4); // dark wheel arches
   if (sideView) {
-    drawGroup(4, nearSide); // dark wheel arches
+    // seen from the side, the near wheels stand in front of the body
     clearEffects();
     for (let w = 0; w < wheelCount; w++) {
       if (VW_SIDE[w] === nearSide) drawWheel(w);
     }
   }
-  drawGroup(5, 0); // cab and hood
-  drawOutlines();
-  drawLamps();
+  drawGroup(5); // cab and hood
 }
 
-/** The truck's shadow: a see-through dark quad on the ground under it. */
+/** The truck's shadow: a quad on the ground under it, in a darker shade of the ground there
+ * (solid, not see-through: see-through triangles overlap at their edges and show seams). */
 function drawShadow() {
   const lift = carZ - 0.5;
   if (lift < 5) {
@@ -747,8 +741,8 @@ function drawShadow() {
     const ry = 0 - fx * 0.4;
     const sx = carX + upX * 0.6;
     const sy = carY + upY * 0.6;
-    paint(C_TRI_WHITE, 0, -100);
-    setEffect('ghost', 58 + lift * 8);
+    // fainter as the truck rises
+    paint(groundCos, groundHue, groundBright - 24 * (1 - lift / 5));
     polyStart();
     toCamera(sx - fx - rx, sy - fy - ry, 0.03);
     polyAdd(kx, ky, kz);
@@ -759,7 +753,6 @@ function drawShadow() {
     toCamera(sx + fx - rx, sy + fy - ry, 0.03);
     polyAdd(kx, ky, kz);
     polyDraw();
-    setEffect('ghost', 0);
   }
 }
 
@@ -771,14 +764,16 @@ const wsx = [];
 const wsy = [];
 const wok = [];
 const wdone = [];
-const bhead = []; // depth buckets: linked lists of items to draw
+const bhead = []; // depth buckets: linked lists of items to draw, far to near
 const bnext = [];
 const bcode = [];
+const bdepth = [];
 const seenF = []; // gather pass that last looked at each flat, line, solid and tree
 const seenL = [];
 const seenS = [];
 const seenT = [];
-const gFlat = []; // things that could be in view (rebuilt every few frames)
+const keepF = []; // gather pass that kept each flat
+const gFlat = []; // things that could be in view (rebuilt every few frames); flats in world order
 const gLine = [];
 const gSolid = [];
 const gTree = [];
@@ -788,6 +783,10 @@ let gatherYaw = 0;
 let gatherX = 0;
 let gatherY = 0;
 let truckDepth = 0;
+// the ground under the truck (for its shadow): the last flat drawn that holds it, else grass
+let groundCos = 0;
+let groundHue = 53;
+let groundBright = -21;
 
 function worldRenderInit() {
   wcx.length = 0;
@@ -812,7 +811,11 @@ function worldRenderInit() {
   seenL.length = 0;
   seenS.length = 0;
   seenT.length = 0;
-  for (let i = 0; i < FL_CX.length; i++) seenF.push(-1);
+  keepF.length = 0;
+  for (let i = 0; i < FL_CX.length; i++) {
+    seenF.push(-1);
+    keepF.push(-1);
+  }
   for (let i = 0; i < LN_AX.length; i++) seenL.push(-1);
   for (let i = 0; i < SO_CX.length; i++) seenS.push(-1);
   for (let i = 0; i < TR_X.length; i++) seenT.push(-1);
@@ -827,11 +830,37 @@ function bucketOf(z) {
   return b;
 }
 
+/** Queue an item at depth z: into its bucket, kept in order far to near. */
 function queueItem(code, z) {
   const b = bucketOf(z);
   bcode.push(code);
-  bnext.push(bhead[b]);
-  bhead[b] = bcode.length;
+  bdepth.push(z);
+  bnext.push(0);
+  const n = bcode.length;
+  let k = bhead[b];
+  if (k === 0 || bdepth[k - 1] <= z) {
+    bnext[n - 1] = k;
+    bhead[b] = n;
+  } else {
+    while (bnext[k - 1] > 0 && bdepth[bnext[k - 1] - 1] > z) k = bnext[k - 1];
+    bnext[n - 1] = bnext[k - 1];
+    bnext[k - 1] = n;
+  }
+}
+
+/** Does solid s hide (part of) the truck? It cannot if the truck is in front of one of the solid's
+ * faces that look at the camera: that face's plane then has the camera and the truck on one side
+ * and the whole solid on the other. */
+function solidHidesTruck(s) {
+  const f0 = SO_F0[s];
+  for (let f = f0; f < f0 + SO_FN[s]; f++) {
+    const d = SF_D[f - 1];
+    const nx = SF_NX[f - 1];
+    const ny = SF_NY[f - 1];
+    const nz = SF_NZ[f - 1];
+    if (nx * camX + ny * camY + nz * camZ > d && nx * carX + ny * carY + nz * (carZ + 0.4) > d) return false;
+  }
+  return true;
 }
 
 /** In view? (centre x, y, z and radius r) Leaves the centre's camera depth in kz. */
@@ -862,9 +891,34 @@ function wvert(v) {
   }
 }
 
+/** Is the point (x, y) inside flat f (a convex polygon, either winding)? */
+function flatHolds(f, x, y) {
+  let pos = false;
+  let neg = false;
+  const v0 = FL_V0[f];
+  const n = FL_VN[f];
+  for (let k = 0; k < n; k++) {
+    const a = v0 + k;
+    let b = a + 1;
+    if (k === n - 1) b = v0;
+    const c = (FV_X[b - 1] - FV_X[a - 1]) * (y - FV_Y[a - 1]) - (FV_Y[b - 1] - FV_Y[a - 1]) * (x - FV_X[a - 1]);
+    if (c > 0) pos = true;
+    else if (c < 0) neg = true;
+  }
+  return !(pos && neg);
+}
+
 /** Ground patch f: corners straight to the screen when they are all on it, else clipped. */
 function drawFlat(f) {
   nFlat++;
+  // the truck's shadow takes the colour of the last patch drawn under it
+  if (Math.abs(FL_CX[f] - carX) < FL_R[f] && Math.abs(FL_CY[f] - carY) < FL_R[f]) {
+    if (flatHolds(f, carX, carY)) {
+      groundCos = FL_COS[f];
+      groundHue = FL_HUE[f];
+      groundBright = FL_BRIGHT[f];
+    }
+  }
   paint(FL_COS[f], FL_HUE[f], FL_BRIGHT[f]);
   polyStart();
   for (let k = FL_V0[f]; k < FL_V0[f] + FL_VN[f]; k++) {
@@ -991,7 +1045,7 @@ function gatherView() {
             const i = code - 10001;
             if (seenF[i] !== gatherNo) {
               seenF[i] = gatherNo;
-              if ((FL_CX[i] - camX) * sy + (FL_CY[i] - camY) * cy2 < flatFar + 20 + FL_R[i]) gFlat.push(i);
+              if ((FL_CX[i] - camX) * sy + (FL_CY[i] - camY) * cy2 < flatFar + 20 + FL_R[i]) keepF[i] = gatherNo;
             }
           } else if (code < 30000) {
             const i = code - 20001;
@@ -1022,6 +1076,10 @@ function gatherView() {
       }
     }
   }
+  // overlapping patches (a road across a yard) must always go in the same order, or they flicker
+  for (let i = 0; i < FL_CX.length; i++) {
+    if (keepF[i] === gatherNo) gFlat.push(i);
+  }
 }
 
 /** Everything in the world, far to near, with the truck in its place. */
@@ -1037,7 +1095,11 @@ function drawWorld() {
   if (frameNo - gatherAt >= GATHER_EVERY || Math.abs(turn) > 16 || Math.abs(camX - gatherX) + Math.abs(camY - gatherY) > 24) gatherView();
   bcode.length = 0;
   bnext.length = 0;
+  bdepth.length = 0;
   for (let b = 0; b < BUCKETS; b++) bhead[b] = 0;
+  groundCos = C_TRI_PASTEL; // grass, unless a patch under the truck is drawn
+  groundHue = 53;
+  groundBright = -21;
   // ground patches (the big ones are always checked), then the painted lines on them
   for (let k = 0; k < BIG_FLATS.length; k++) {
     const i = BIG_FLATS[k] - 1;
@@ -1061,18 +1123,28 @@ function drawWorld() {
   }
   if (quality > 0) drawShadow();
   // solids, trees and the truck by depth
+  toCamera(carX, carY, carZ + 0.5);
+  truckDepth = kz;
   for (let k = 0; k < gSolid.length; k++) {
     const i = gSolid[k];
-    // ramps and hills go behind things standing on them
-    if (inView(SO_CX[i], SO_CY[i], SO_CZ[i], SO_R[i], drawFar)) queueItem(30001 + i, kz + SO_FLAT[i] * SO_R[i] * 0.8);
+    if (inView(SO_CX[i], SO_CY[i], SO_CZ[i], SO_R[i], drawFar)) {
+      // ramps and hills go behind things standing on them
+      let z = kz + SO_FLAT[i] * SO_R[i] * 0.8;
+      // next to the truck, its faces' planes say which of the two is in front
+      const dx = SO_CX[i] - carX;
+      const dy = SO_CY[i] - carY;
+      if (dx * dx + dy * dy < (SO_R[i] + 4) * (SO_R[i] + 4)) {
+        if (solidHidesTruck(i)) z = Math.min(z, truckDepth - 0.01);
+        else z = Math.max(z, truckDepth + 0.01);
+      }
+      queueItem(30001 + i, z);
+    }
   }
   for (let k = 0; k < gTree.length && treeFar > 0; k++) {
     const i = gTree[k];
     if (inView(TR_X[i], TR_Y[i], 5, 6, treeFar)) queueItem(40001 + i, kz);
   }
-  toCamera(carX, carY, carZ + 0.5);
-  truckDepth = kz;
-  queueItem(1, kz);
+  queueItem(1, truckDepth);
   for (let b = BUCKETS - 1; b >= 0; b--) {
     let k = bhead[b];
     while (k > 0) {

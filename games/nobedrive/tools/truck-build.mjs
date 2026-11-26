@@ -1,9 +1,9 @@
 // Builds the truck's render data from truck-mesh.js and the physics nodes in car.js:
 //   - each visual vertex pinned to up to four body nodes (affine weights)
 //   - quads wound to face outwards, split into triangles, with rest normals
-//   - outline polylines and lamp strokes with the faces that show them
+//   - outline polylines with the faces next to them (quad indices)
 import { buildVehicle } from './car.js';
-import { VERTS, QUADS, OUTLINES, LAMPS, MATERIALS } from './truck-mesh.js';
+import { VERTS, QUADS, OUTLINES, MATERIALS } from './truck-mesh.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -84,17 +84,31 @@ export function buildTruck() {
     const split = d02 <= d13 ? [[0, 1, 2], [0, 2, 3]] : [[0, 1, 3], [1, 2, 3]];
     const first = tris.length;
     for (const t of split) tris.push({ v: t.map((k) => ids[k]), quad: qi, mat: f.mat });
-    return { ids, n, center, mat: f.mat, group: f.group, side: f.side || '', tris: [first, tris.length] };
+    return { id: f.id, ids, n, center, mat: f.mat, group: f.group, tris: [first, tris.length] };
   });
-  const outlines = OUTLINES.map((o) => ({ p: o.p.map((n) => index.get(n)), faces: o.faces, detail: !!o.detail }));
-  const lamps = LAMPS.map((l) => ({ p: l.p.map((n) => index.get(n)), w: l.w, rgb: l.rgb, faces: l.faces }));
-  return { veh, verts, quads, tris, outlines, lamps, materials: MATERIALS };
+  // quads must come grouped, in draw order
+  const order = ['under', 'bed', 'side', 'body', 'arch', 'cab'];
+  quads.forEach((q, i) => { if (i && order.indexOf(q.group) < order.indexOf(quads[i - 1].group)) throw new Error(`quad ${q.id} out of group order`); });
+  const faceIndex = (id) => {
+    const i = quads.findIndex((q) => q.id === id);
+    if (i < 0) throw new Error(`no face ${id}`);
+    return i;
+  };
+  const outlines = OUTLINES.map((o) => ({
+    p: o.p.map((n) => {
+      if (!index.has(n)) throw new Error(`no vertex ${n}`);
+      return index.get(n);
+    }),
+    faces: o.faces.map(faceIndex),
+    detail: !!o.detail,
+  }));
+  return { veh, verts, quads, tris, outlines, materials: MATERIALS };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const T = buildTruck();
   const counts = [0, 0, 0, 0, 0];
   for (const v of T.verts) counts[v.pin.length]++;
-  console.log(`${T.verts.length} vertices (pinned to 1/2/3/4 nodes: ${counts.slice(1).join('/')}), ${T.quads.length} quads, ${T.tris.length} triangles, ${T.outlines.length} outlines, ${T.lamps.length} lamps`);
+  console.log(`${T.verts.length} vertices (pinned to 1/2/3/4 nodes: ${counts.slice(1).join('/')}), ${T.quads.length} quads, ${T.tris.length} triangles, ${T.outlines.length} outlines`);
   for (const v of T.verts.slice(0, 12)) console.log(v.name, v.p.join(','), v.pin.map(([i, w]) => `${T.veh.nodes[i].name}:${w.toFixed(2)}`).join(' '));
 }

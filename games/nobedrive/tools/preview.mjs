@@ -108,31 +108,26 @@ export function truckSVG(P, cam, sun = [-0.45, -0.35, 0.82], frameAxes = null) {
     out.push(`<g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${ang.toFixed(1)})"><rect x="${-tw / 2}" y="${-r}" width="${tw}" height="${2 * r}" fill="#111"/><ellipse cx="${-tw / 2}" cy="0" rx="${(r * ca).toFixed(1)}" ry="${r.toFixed(1)}" fill="#151515" stroke="#000" stroke-width="${(r * 0.12).toFixed(1)}"/><ellipse cx="${-tw / 2}" cy="0" rx="${(r * ca * 0.55).toFixed(1)}" ry="${(r * 0.55).toFixed(1)}" fill="#6b6b6b"/></g>`);
   };
   const wheelSide = (w) => (P.wnode[w] - 1 === 20 || P.wnode[w] - 1 === 22 ? 'L' : 'R');
-  T.quads.forEach((q, i) => { if (q.group === 'under') drawQuad(i); });
+  // outlines (0.1 m black lines, 5 costume px) go right after the last visible face next to them,
+  // as in the game
+  const owner = T.outlines.map((o) => Math.max(-1, ...o.faces.filter((f) => quadVisible[f])));
+  const face = (i) => {
+    drawQuad(i);
+    T.outlines.forEach((o, n) => {
+      if (owner[n] !== i) return;
+      for (let k = 0; k + 1 < o.p.length; k++) {
+        const a = o.p[k], b = o.p[k + 1];
+        if (cp[a][2] < 0.3 || cp[b][2] < 0.3) continue;
+        const w = (FOCAL * 0.1) / ((cp[a][2] + cp[b][2]) / 2);
+        out.push(`<line x1="${sp[a][0].toFixed(1)}" y1="${sp[a][1].toFixed(1)}" x2="${sp[b][0].toFixed(1)}" y2="${sp[b][1].toFixed(1)}" stroke="#000" stroke-width="${w.toFixed(2)}" stroke-linecap="round"/>`);
+      }
+    });
+  };
+  T.quads.forEach((q, i) => { if (q.group === 'under') face(i); });
   for (let w = 0; w < P.wheelCount; w++) if (!(sideView && wheelSide(w) === nearSide)) wheel(w);
-  for (const g of ['bed', 'side', 'body']) T.quads.forEach((q, i) => { if (q.group === g) drawQuad(i); });
-  if (sideView) {
-    T.quads.forEach((q, i) => { if (q.group === 'arch' && q.side === nearSide) drawQuad(i); });
-    for (let w = 0; w < P.wheelCount; w++) if (wheelSide(w) === nearSide) wheel(w);
-  }
-  T.quads.forEach((q, i) => { if (q.group === 'cab') drawQuad(i); });
-  // outlines: 0.1 m black lines (5 costume px)
-  for (const o of T.outlines) {
-    if (!o.faces.some((f) => quadVisible[f])) continue;
-    for (let k = 0; k + 1 < o.p.length; k++) {
-      const a = o.p[k], b = o.p[k + 1];
-      if (cp[a][2] < 0.3 || cp[b][2] < 0.3) continue;
-      const w = (FOCAL * 0.1) / ((cp[a][2] + cp[b][2]) / 2);
-      out.push(`<line x1="${sp[a][0].toFixed(1)}" y1="${sp[a][1].toFixed(1)}" x2="${sp[b][0].toFixed(1)}" y2="${sp[b][1].toFixed(1)}" stroke="#000" stroke-width="${w.toFixed(2)}" stroke-linecap="round"/>`);
-    }
-  }
-  for (const l of T.lamps) {
-    if (!l.faces.some((f) => quadVisible[f])) continue;
-    const [a, b] = l.p;
-    if (cp[a][2] < 0.3 || cp[b][2] < 0.3) continue;
-    const w = (FOCAL * l.w) / ((cp[a][2] + cp[b][2]) / 2);
-    out.push(`<line x1="${sp[a][0].toFixed(1)}" y1="${sp[a][1].toFixed(1)}" x2="${sp[b][0].toFixed(1)}" y2="${sp[b][1].toFixed(1)}" stroke="${l.rgb}" stroke-width="${w.toFixed(2)}" stroke-linecap="round"/>`);
-  }
+  for (const g of ['bed', 'side', 'body', 'arch']) T.quads.forEach((q, i) => { if (q.group === g) face(i); });
+  if (sideView) for (let w = 0; w < P.wheelCount; w++) if (wheelSide(w) === nearSide) wheel(w);
+  T.quads.forEach((q, i) => { if (q.group === 'cab') face(i); });
   return out.join('');
 }
 

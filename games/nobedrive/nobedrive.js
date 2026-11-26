@@ -12,8 +12,8 @@ import {
   VS_COUNT, VS_H, VS_B, VS_K, VS_D, VS_PRE, VS_BUMP, VS_DROOP, VW_COUNT, VW_N, VW_STEER, VW_DRIVE, VW_R, VW_GRIP, VW_SIDE,
   ENG_PEAK, ENG_IDLE, ENG_REDLINE, ENG_STALL, ENG_GEARS, ENG_REVERSE, ENG_FINAL, ENG_BRAKE, WHEEL_R, TRUCK_OZ,
   TV_COUNT, TV_X, TV_Y, TV_Z, TV_P0, TV_PN, TP_N, TP_W, TQ_COUNT, TQ_A, TQ_B, TQ_C, TQ_D, TQ_NX, TQ_NY, TQ_NZ,
-  TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TQ_SIDE, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF, TO_DETAIL,
-  TL_COUNT, TL_A, TL_B, TL_W, TL_RGB, TL_F0, TL_FN, TLF, TM_COS, TM_HUE, TM_BRIGHT, TM_SHADE,
+  TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF, TO_DETAIL,
+  TM_COS, TM_HUE, TM_BRIGHT, TM_SHADE,
   BIG_FLATS, FL_COUNT, FL_V0, FL_VN, FV_X, FV_Y, FL_CX, FL_CY, FL_R, FL_COS, FL_HUE, FL_BRIGHT,
   LN_AX, LN_AY, LN_BX, LN_BY, LN_W, LN_R,
   SO_COUNT, SO_V0, SO_VN, SV_X, SV_Y, SV_Z, SO_F0, SO_FN, SF_V0, SF_VN, SFV, SF_NX, SF_NY, SF_NZ, SF_D, SF_COS, SF_HUE, SF_BRIGHT,
@@ -21,7 +21,7 @@ import {
   RG_X0, RG_CELL, RG_N, RG_START, RG_ITEM, RG_REACH, PG_X0, PG_N, PG_START, PG_ITEM,
   SPAWN_X, SPAWN_Y, SPAWN_HEADING, SPOT_X, SPOT_Y, SPOT_H, MAP_LIMIT,
   C_BIG, C_TRI_WHITE, FONT_R, TRI_STEP, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
-  C_PANEL, C_WHEEL, C_PEDAL_GAS, C_PEDAL_BRAKE, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_MINIMAP, C_BIGMAP, C_TITLE, C_HELP,
+  C_PANEL, C_JOY_BASE, C_JOY_KNOB, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_BTN_ORBIT, C_BTN_ORBIT_ON, C_SKY_ORBIT, C_MINIMAP, C_BIGMAP, C_TITLE, C_HELP,
   MAP_PX, MAP_BIG, SUN_X, SUN_Y, SUN_Z,
 } from './gen/data.js';
 import { NOBE_COSTUMES, NOBE_BACKDROPS } from './gen/costumes.js';
@@ -40,6 +40,13 @@ const POWER = 125000; // watts at the wheels, at most
 const STEER_LOCK = 34; // degrees
 const GRIP_G = 8.2; // the steering gives at most this much sideways pull (m/s^2) at speed
 const WHEELBASE = 2.88;
+const JOY_HOME_X = -150; // touch joystick: where it waits, its reach (px), and the top of its area
+const JOY_HOME_Y = -100;
+const JOY_R = 52;
+const JOY_TOP = 100;
+const ORBIT_DIST = 9; // orbit camera: distance (m) and pitch range (degrees down)
+const ORBIT_PITCH_MIN = 2;
+const ORBIT_PITCH_MAX = 40;
 
 // camera modes: chase, high chase, far (distance, height above the truck, pitch = the backdrop's)
 const CAM_DIST = [7.4, 9.6, 15];
@@ -120,8 +127,18 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   let handIn = false;
   let hornIn = false;
   let touchMode = false;
-  let grab = 0; // what the pointer holds: 0 nothing, 1 wheel, 2 gas, 3 brake, 4 button
-  let wheelTurn = 0; // touch steering wheel angle (degrees)
+  let grab = 0; // what the pointer holds: 0 nothing, 1 joystick, 4 a button (or nothing)
+  // touch joystick: its centre (it moves to where the finger lands) and the knob's offset
+  let joyX = JOY_HOME_X;
+  let joyY = JOY_HOME_Y;
+  let knobX = 0;
+  let knobY = 0;
+  // orbit camera: on/off, its angle from straight behind the truck, its pitch, the drag
+  let orbitOn = false;
+  let orbYaw = 0;
+  let orbPitch = 14;
+  let dragX = 0;
+  let dragY = 0;
   let lastKey = '';
   let keyWas = false;
   // drivetrain
@@ -236,38 +253,72 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     handIn = key('space');
     hornIn = key('h');
     if (keyPressed('any')) touchMode = false;
-    // one pointer (Scratch follows one finger): wheel, pedals or a button
+    // one pointer (Scratch follows one finger): the joystick or a button. The stick's centre goes
+    // where the finger lands, anywhere on the lower part of the screen: push up to drive, down to
+    // brake and then reverse, sideways to steer (all of them by how far).
     if (mouseDown()) {
       const mx = mouseX();
       const my = mouseY();
-      if (!touchMode) {
+      if (!touchMode && !orbitOn) {
         touchMode = true;
         grab = 4; // the first touch only shows the controls
       }
       if (grab === 0) {
-        if ((mx + 160) * (mx + 160) + (my + 112) * (my + 112) < 66 * 66) grab = 1;
-        else if (mx > 92 && mx < 167 && my < -60) grab = 3;
-        else if (mx >= 167 && my < -60) grab = 2;
-        else {
+        if (!touchMode) {
+          // a mouse with the orbit camera on: every drag looks around
+          grab = 5;
+        } else if (my >= JOY_TOP) {
           grab = 4;
           press(mx, my);
+        } else if (orbitOn && (mx - JOY_HOME_X) * (mx - JOY_HOME_X) + (my - JOY_HOME_Y) * (my - JOY_HOME_Y) > 80 * 80) {
+          // orbit camera: the stick stays home, a drag anywhere else looks around
+          grab = 5;
+        } else {
+          grab = 1;
+          joyX = JOY_HOME_X;
+          joyY = JOY_HOME_Y;
+          if (!orbitOn) {
+            joyX = Math.max(-240 + JOY_R, Math.min(240 - JOY_R, mx));
+            joyY = Math.max(-180 + JOY_R, Math.min(JOY_TOP - JOY_R * 0.5, my));
+          }
         }
+        dragX = mx;
+        dragY = my;
+      }
+      if (grab === 5) {
+        // grab the world: drag sideways to swing round the truck, down to look from higher up
+        orbYaw -= (mx - dragX) * 0.6;
+        orbPitch = Math.max(ORBIT_PITCH_MIN, Math.min(ORBIT_PITCH_MAX, orbPitch - (my - dragY) * 0.3));
+        dragX = mx;
+        dragY = my;
       }
       if (grab === 1) {
-        // the wheel follows the finger around its centre; holding it drives
-        let a = atand((mx + 160) / (my + 112));
-        if (my + 112 < 0) a += 180;
-        if (a > 180) a -= 360;
-        if (a < -135) a = -135;
-        if (a > 135) a = 135;
-        wheelTurn = a;
-        steer = a / 120;
-        if (gear < 0) brk = 1;
-        else gas = 1;
-      } else if (grab === 2) gas = 1;
-      else if (grab === 3) brk = 1;
+        let dx = mx - joyX;
+        let dy = my - joyY;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d > JOY_R) {
+          dx = (dx * JOY_R) / d;
+          dy = (dy * JOY_R) / d;
+        }
+        knobX = dx;
+        knobY = dy;
+        // a small dead zone in the middle; full travel well before the rim, so a diagonal push
+        // still gives full throttle and a good deal of steering
+        const sx = dx / JOY_R;
+        const sy = dy / JOY_R;
+        if (sx > 0.1) steer = (sx - 0.1) / 0.65;
+        else if (sx < -0.1) steer = (sx + 0.1) / 0.65;
+        if (sy > 0.16) gas = Math.min(1, (sy - 0.16) / 0.6);
+        else if (sy < -0.16) brk = Math.min(1, (0 - sy - 0.16) / 0.6);
+      }
     } else grab = 0;
-    if (grab !== 1) wheelTurn *= 0.6;
+    if (grab !== 1) {
+      // let go: the knob springs back and the stick drifts home
+      knobX *= 0.4;
+      knobY *= 0.4;
+      joyX += (JOY_HOME_X - joyX) * 0.25;
+      joyY += (JOY_HOME_Y - joyY) * 0.25;
+    }
     if (steer > 1) steer = 1;
     if (steer < -1) steer = -1;
     gasIn = gas;
@@ -277,14 +328,25 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
 
   /** Touch buttons (top right): RESET, CAM, MAP, HORN. */
   function press(mx, my) {
-    if (my > 140 && mx > 34) {
+    if (my > 140 && mx > -4) {
       if (mx > 178) resetHere();
       else if (mx > 116) nextCamera();
       else if (mx > 54) showMap = !showMap;
+      else toggleOrbit();
     } else if (!started) start();
   }
 
+  /** Orbit camera on or off: it starts from where the camera is now. */
+  function toggleOrbit() {
+    orbitOn = !orbitOn;
+    if (orbitOn) {
+      orbYaw = camOrbit;
+      orbPitch = CAM_PITCH[camMode] + 4;
+    } else switchBackdrop(CAM_BACKDROP[camMode]);
+  }
+
   function nextCamera() {
+    if (orbitOn) toggleOrbit();
     camMode = (camMode + 1) % 3;
     switchBackdrop(CAM_BACKDROP[camMode]);
   }
@@ -395,6 +457,18 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   // ---------------------------------------------------------------- camera
 
   function updateCamera() {
+    if (orbitOn) {
+      // orbit: the angle stays with the truck (it swings round corners with it), the pitch is free
+      let d = heading + orbYaw - camYawS;
+      d = ((d % 360) + 540) % 360 - 180;
+      camYawS += d * 0.3;
+      const c = cosd(orbPitch) * ORBIT_DIST;
+      cx0 = carX - sind(camYawS) * c;
+      cy0 = carY - cosd(camYawS) * c;
+      cz0 = Math.max(carZ + 0.6 + sind(orbPitch) * ORBIT_DIST, 0.5);
+      setCamera(cx0, cy0, cz0, camYawS, orbPitch);
+      return;
+    }
     let d = heading + camOrbit - camYawS;
     d = ((d % 360) + 540) % 360 - 180;
     camYawS += d * 0.12;
@@ -467,19 +541,16 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       penUp();
     }
     if (touchMode) {
-      // steering wheel, pedals, buttons
-      switchCostume(C_BIG);
-      goToXY(-160, -112);
-      switchCostume(C_WHEEL);
-      setSize(100);
-      pointInDirection(90 + wheelTurn);
-      stamp();
-      stampAt(C_PEDAL_BRAKE, 129, -128);
-      stampAt(C_PEDAL_GAS, 203, -122);
+      // joystick, buttons
+      stampAt(C_JOY_BASE, joyX, joyY);
+      stampAt(C_JOY_KNOB, joyX + knobX, joyY + knobY);
       stampAt(C_BTN_RESET, 208, 162);
       stampAt(C_BTN_CAM, 148, 162);
       stampAt(C_BTN_MAP, 88, 162);
+      if (orbitOn) stampAt(C_BTN_ORBIT_ON, 28, 162);
+      else stampAt(C_BTN_ORBIT, 28, 162);
     }
+    if (orbitOn && !touchMode) drawText('ORBIT CAM - DRAG TO LOOK', -232, 170);
     if (!started) stampAt(C_TITLE, 0, 30);
     if (paused) stampAt(C_HELP, 0, 0);
   }
@@ -576,6 +647,11 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     frameNo++;
     drawCalls = 0;
     eraseAll();
+    if (orbitOn) {
+      // sky and grass for any pitch (they cover the backdrop)
+      clearEffects();
+      stampAt(C_SKY_ORBIT, 0, FOCAL * tand(camPitch));
+    }
     if (dbg % 2 < 1) drawHills();
     if (dbg % 4 < 2) drawWorld();
     if (dbg % 8 < 4) drawHud();
@@ -626,11 +702,14 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   whenKeyPressed('p', () => {
     paused = !paused;
   });
+  whenKeyPressed('o', () => toggleOrbit());
   whenKeyPressed('q', () => {
     camOrbit -= 45;
+    orbYaw -= 45;
   });
   whenKeyPressed('e', () => {
     camOrbit += 45;
+    orbYaw += 45;
   });
 
   whenFlagClicked(() => {

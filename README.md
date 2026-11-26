@@ -53,8 +53,8 @@ physics obstacle-course game: 16 levels, 8 vehicles, seesaws, rope bridges, lift
 a rigid-body physics engine written in the same JavaScript dialect.
 
 And **[Nobe Drive](#nobe-drive--free-roam-3d-node-beam-driving)** (`dist/NobeDrive.sb3`) is a free-roam
-version with a true 3D node-beam truck, a separate triangle mesh drawn with stamps, a 1 km map, and a
-touch steering wheel.
+version with a true 3D node-beam truck, a separate triangle mesh drawn with stamps, a 1 km map, a
+touch joystick and an orbit camera.
 
 ## Quick start
 
@@ -565,7 +565,7 @@ node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-
 
 ## Nobe Drive — free-roam 3D node-beam driving
 
-`dist/NobeDrive.sb3` (about 6,200 blocks), source in `games/nobedrive/` (`nobedrive.js`, `physics.js`,
+`dist/NobeDrive.sb3` (about 6,550 blocks), source in `games/nobedrive/` (`nobedrive.js`, `physics.js`,
 `render.js` and the tools that build the truck, the map and the costumes).
 
 <p align="center">
@@ -574,8 +574,9 @@ node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-
   <img src="docs/nobedrive-street.png" width="400" alt="Driving down main street">
   <img src="docs/nobedrive-offroad.png" width="400" alt="The off-road yard">
   <img src="docs/nobedrive-crash.png" width="400" alt="The truck after a 117 km/h crash into the test wall">
-  <img src="docs/nobedrive-orbit.png" width="400" alt="Side view of the truck with the orbit camera">
-  <img src="docs/nobedrive-touch.png" width="400" alt="Touch steering wheel and pedals">
+  <img src="docs/nobedrive-orbit.png" width="400" alt="The orbit camera looking down on the truck">
+  <img src="docs/nobedrive-front.png" width="400" alt="The truck from the front: headlamps and the orange strip">
+  <img src="docs/nobedrive-touch.png" width="400" alt="Touch joystick and buttons">
   <img src="docs/nobedrive-map.png" width="400" alt="The full map">
 </p>
 
@@ -593,14 +594,16 @@ rides on it.
 | R | reset the truck where it stands |
 | T or 1 | back to the garage; **2–5** jump to the stunt park, off-road yard, crash-test runway, main street |
 | C | camera (low chase, high chase, far) |
-| Q / E | orbit the camera 45° |
+| O | orbit camera: drag with the mouse to swing round the truck and look from higher or lower |
+| Q / E | turn the camera 45° round the truck |
 | M | full map |
 | P | pause and help |
 
-On a touch screen, the **steering wheel** (bottom left) is the main control. Hold it and the truck drives;
-turn your finger around it to steer. **BRAKE** stops the truck, then reverses it, and while reversing the
-wheel drives backwards. **GAS** drives forward. RESET, CAM, MAP and HORN are along the top. Scratch only
-reports one finger, which is why holding the wheel also drives.
+On a touch screen you drive with a **joystick**: put your finger down anywhere on the lower part of the
+screen and the stick centres under it. Push up to drive, down to brake and then reverse, sideways to
+steer, all by how far you push. ORBIT, MAP, CAM and RESET are along the top. With **ORBIT** on, a drag
+anywhere but on the stick (bottom left) swings the camera round the truck and up or down. Scratch only
+reports one finger, so you look around and drive one at a time.
 
 The map is 1 km across. It has a town grid with a main street, a stunt park with kickers and launch ramps,
 an off-road yard with hills and rocks, and a crash-test runway ending in a wall, all inside a ring road.
@@ -631,13 +634,18 @@ snapped beams.
   of the model), so the mesh dents and twists with the beams. In rigid mode it is posed with one matrix
   per frame.
 * **Triangles from stamps.** Each triangle is split at its altitude into two right triangles. Each right
-  triangle is one stamp of a costume, picked from 45 angles, then scaled, rotated and coloured with the
-  colour and brightness effects. No pen fill is needed.
-* **Outlines and lamps.** Black outlines and the lamps are pen strokes.
+  triangle is one stamp of a costume, picked from 91 angles (1° apart), then scaled, rotated and coloured
+  with the colour and brightness effects. No pen fill is needed.
+* **Lamps and outlines.** The lamps are thin quads just outside the panels, drawn right after the panel
+  they sit on. Each black outline (a pen stroke) knows the one or two faces next to it, and is drawn right
+  after the last of them that faces the camera, so faces drawn later hide it where they should.
 * **Culling.** Back faces are culled from their screen winding, and polygons that cross the screen edge or
   the near plane are clipped.
-* **The world.** The sky, horizon and hills are backdrops and a panorama. Things in view are gathered from a
-  grid every few frames and drawn far to near.
+* **The world.** The sky, horizon and hills are backdrops and a panorama (the orbit camera, whose pitch is
+  free, stamps one tall sky-and-grass costume instead). Things in view are gathered from a grid every few
+  frames and drawn far to near; a solid right next to the truck is put in front of it or behind it by its
+  faces' planes. Ground patches always go in the same order, and the truck's shadow is solid, in a darker
+  shade of the ground under it.
 * **Adaptive quality.** Below 17 FPS the draw distances and detail drop; above 26 FPS they come back.
 
 ### Performance

@@ -46,11 +46,12 @@ add('big', svg(8000, 8000, '<rect width="8000" height="8000" fill="#fff" fill-op
 
 // ------------------------------------------------------------------ right-triangle costumes
 // Costume k of a set is the right triangle whose hypotenuse runs 100 units from the rotation centre
-// along +x, with angle 2k degrees at the centre and the right angle above. Any triangle on screen is
-// two of these (split at the foot of its longest side's altitude). A 2-unit stroke of the same colour
-// bleeds 2% so neighbouring triangles never show a seam (it also covers the 1 degree rounding).
+// along +x, with angle k degrees at the centre and the right angle above. Any triangle on screen is
+// two of these (split at the foot of its longest side's altitude). Rounding the angle to a whole
+// degree moves the right-angle corner by up to 0.9% of the hypotenuse; a 1.5-unit stroke of the same
+// colour bleeds 0.75% all round, so the two halves and neighbouring triangles never show a seam.
 const SETS = { white: '#ffffff', pastel: '#ff9e9e', vivid: '#ff3838' };
-const TRI_STEP = 2;
+const TRI_STEP = 1;
 const TRI_COUNT = 90 / TRI_STEP + 1;
 const setBase = {};
 for (const [set, col] of Object.entries(SETS)) {
@@ -59,7 +60,7 @@ for (const [set, col] of Object.entries(SETS)) {
     const vx = 100 * Math.cos(t) ** 2;
     const vy = 100 * Math.cos(t) * Math.sin(t);
     const P = (x, y) => `${r2(x + 3)},${r2(53 - y)}`;
-    const body = k === 0 || k === TRI_COUNT - 1 ? '' : `<polygon points="${P(0, 0)} ${P(100, 0)} ${P(vx, vy)}" fill="${col}" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
+    const body = k === 0 || k === TRI_COUNT - 1 ? '' : `<polygon points="${P(0, 0)} ${P(100, 0)} ${P(vx, vy)}" fill="${col}" stroke="${col}" stroke-width="1.5" stroke-linejoin="round"/>`;
     const n = add(`t_${set}_${k}`, svg(106, 56, body), [3, 53]);
     if (k === 0) setBase[set] = n;
   }
@@ -152,33 +153,34 @@ for (const ch of FONT_CHARS) {
 const bigDigit0 = costumes.length + 1;
 for (const ch of '0123456789') add(`d_${ch}`, svg(26, 34, label(ch, 1, 1, 4, '#ffffff', 'rgba(10,12,16,0.8)')), [1, 17]);
 add('panel', svg(132, 58, `<rect x="1" y="1" width="130" height="56" rx="10" fill="#0c1014" fill-opacity="0.6" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2"/>${label('KM/H', 82, 8, 1.4, '#9fd8ff', 'rgba(0,0,0,0)')}${label('DMG', 8, 38, 1.4, '#ffb59f', 'rgba(0,0,0,0)')}${label('%', 100, 38, 1.4, '#ffb59f', 'rgba(0,0,0,0)')}${label('GEAR', 82, 22, 1.1, '#c6f2a8', 'rgba(0,0,0,0)')}`), [0, 58]);
-// steering wheel for touch screens
+// touch joystick: a ring (up = gas, down = brake / reverse, sides = steer) and the knob
 {
-  const R = 54;
-  let body = `<circle cx="${R + 4}" cy="${R + 4}" r="${R}" fill="#0c1014" fill-opacity="0.35"/>`;
-  body += `<circle cx="${R + 4}" cy="${R + 4}" r="${R - 7}" fill="none" stroke="#1b1f24" stroke-width="13"/>`;
-  body += `<circle cx="${R + 4}" cy="${R + 4}" r="${R - 7}" fill="none" stroke="#3a4048" stroke-width="8"/>`;
-  body += `<path d="M${R + 4 - (R - 9)} ${R + 4} L${R + 4 + (R - 9)} ${R + 4} M${R + 4} ${R + 4} L${R + 4} ${2 * R - 4}" stroke="#2a2f36" stroke-width="10" stroke-linecap="round"/>`;
-  body += `<circle cx="${R + 4}" cy="${R + 4}" r="15" fill="#2a2f36" stroke="#4a525c" stroke-width="3"/>`;
-  body += `<rect x="${R + 1}" y="0" width="6" height="14" rx="2" fill="#f2d44a"/>`;
-  body += label('N', R + 4 - 5, R + 4 - 7, 2, '#f2d44a', 'rgba(0,0,0,0)');
-  add('wheel', svg(2 * R + 8, 2 * R + 8, body), [R + 4, R + 4]);
+  const R = 58;
+  const c = R + 4;
+  let body = `<circle cx="${c}" cy="${c}" r="${R}" fill="#0c1014" fill-opacity="0.32" stroke="#ffffff" stroke-opacity="0.5" stroke-width="3"/>`;
+  body += `<circle cx="${c}" cy="${c}" r="${R * 0.42}" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>`;
+  const tri = (x, y, dx, dy, col) => `<path d="M${x + dx * 9} ${y + dy * 9} L${x - dy * 8 - dx * 3} ${y + dx * 8 - dy * 3} L${x + dy * 8 - dx * 3} ${y - dx * 8 - dy * 3} Z" fill="${col}" fill-opacity="0.85"/>`;
+  body += tri(c, c - R + 14, 0, -1, '#5fd47e'); // up: gas
+  body += tri(c, c + R - 14, 0, 1, '#f0645f'); // down: brake
+  body += tri(c - R + 14, c, -1, 0, '#ffffff');
+  body += tri(c + R - 14, c, 1, 0, '#ffffff');
+  add('joy_base', svg(2 * c, 2 * c, body), [c, c]);
+  const K = 25;
+  let knob = `<circle cx="${K + 3}" cy="${K + 3}" r="${K}" fill="#2a2f36" stroke="#e8eef5" stroke-width="3"/>`;
+  knob += `<circle cx="${K + 3}" cy="${K + 3}" r="${K - 9}" fill="#3a4048"/>`;
+  knob += `<ellipse cx="${K - 3}" cy="${K - 5}" rx="8" ry="5" fill="#ffffff" fill-opacity="0.25"/>`;
+  add('joy_knob', svg(2 * K + 6, 2 * K + 6, knob), [K + 3, K + 3]);
 }
-function pedal(text, fill, dark) {
-  const w = 70;
-  const h = 96;
-  let body = `<rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="14" fill="${fill}" stroke="${dark}" stroke-width="4"/>`;
-  for (let i = 0; i < 4; i++) body += `<rect x="14" y="${12 + i * 12}" width="${w - 28}" height="6" rx="3" fill="#ffffff" fill-opacity="0.38"/>`;
-  body += label(text, (w - textWidth(text, 1.7)) / 2, 74, 1.7, '#ffffff', 'rgba(0,0,0,0.35)');
-  return svg(w, h, body);
-}
-add('pedal_gas', pedal('GAS', '#3daa5c', '#1f5c30'), [35, 48]);
-add('pedal_brake', pedal('BRAKE', '#d9534f', '#7a2422'), [35, 48]);
-for (const [name, text, color] of [['reset', 'RESET', '#ffffff'], ['cam', 'CAM', '#9fd8ff'], ['map', 'MAP', '#c6f2a8'], ['horn', 'HORN', '#ffd36b']]) {
+for (const [name, text, color, on] of [['reset', 'RESET', '#ffffff'], ['cam', 'CAM', '#9fd8ff'], ['map', 'MAP', '#c6f2a8'], ['horn', 'HORN', '#ffd36b'], ['orbit', 'ORBIT', '#f2d44a'], ['orbit_on', 'ORBIT', '#0c1014', '#f2d44a']]) {
   const w = 58;
   const h = 30;
-  add(`btn_${name}`, svg(w, h, `<rect x="1.5" y="1.5" width="${w - 3}" height="${h - 3}" rx="8" fill="#0c1014" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"/>${label(text, (w - textWidth(text, 1.6)) / 2, (h - 7 * 1.6) / 2, 1.6, color, 'rgba(0,0,0,0)')}`), [w / 2, h / 2]);
+  add(`btn_${name}`, svg(w, h, `<rect x="1.5" y="1.5" width="${w - 3}" height="${h - 3}" rx="8" fill="${on || '#0c1014'}" fill-opacity="${on ? 0.95 : 0.72}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"/>${label(text, (w - textWidth(text, 1.6)) / 2, (h - 7 * 1.6) / 2, 1.6, color, 'rgba(0,0,0,0)')}`), [w / 2, h / 2]);
 }
+// orbit camera: its pitch is free, so the sky and the grass are a tall costume stamped with the
+// horizon at the rotation centre (the backdrops only fit the three fixed camera pitches)
+add('sky_orbit', svg(484, 800, `<defs><linearGradient id="os" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9bd8"/><stop offset="0.45" stop-color="#5fa8e0"/><stop offset="1" stop-color="#cfe6f3"/></linearGradient>
+<linearGradient id="og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b7cfa2"/><stop offset="0.06" stop-color="#8fbb62"/><stop offset="1" stop-color="#628f3b"/></linearGradient></defs>
+<rect width="484" height="300" fill="url(#os)"/><rect y="300" width="484" height="500" fill="url(#og)"/>`), [242, 300]);
 // minimap: the whole map, 120 px
 const MAP_PX = 120;
 add('minimap', svg(MAP_PX + 6, MAP_PX + 6, `<rect x="0" y="0" width="${MAP_PX + 6}" height="${MAP_PX + 6}" rx="8" fill="#0c1014" fill-opacity="0.7"/><g transform="translate(3 3)"><clipPath id="mc"><rect width="${MAP_PX}" height="${MAP_PX}" rx="6"/></clipPath><g clip-path="url(#mc)">${mapSVG(MAP_PX, { detail: false })}</g></g>`), [(MAP_PX + 6) / 2, (MAP_PX + 6) / 2]);
@@ -197,9 +199,9 @@ add('bigmap', svg(MAP_BIG + 10, MAP_BIG + 10, `<rect x="0" y="0" width="${MAP_BI
   body += label(t2, (w - textWidth(t2, 1.4)) / 2, 128, 1.4, '#e8eef5', 'rgba(0,0,0,0)');
   add('title', svg(w, h, body), [w / 2, h / 2]);
 }
-const help = ['ARROWS OR WASD  DRIVE AND STEER', 'SPACE  HANDBRAKE      H  HORN', 'R  RESET HERE    T  BACK TO THE GARAGE', 'C  CAMERA      M  MAP      P  PAUSE', 'TOUCH: HOLD THE WHEEL TO DRIVE AND', 'STEER, BRAKE TO STOP AND REVERSE'];
+const help = ['ARROWS OR WASD  DRIVE AND STEER', 'SPACE  HANDBRAKE      H  HORN', 'R  RESET HERE    T  BACK TO THE GARAGE', 'C  CAMERA      M  MAP      P  PAUSE', 'O  ORBIT CAMERA: DRAG TO LOOK AROUND', 'TOUCH: DRAG THE STICK UP TO DRIVE,', 'DOWN TO BRAKE AND REVERSE, SIDEWAYS TO STEER'];
 {
-  const w = 390;
+  const w = 420;
   const h = 40 + help.length * 18;
   let body = `<rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="12" fill="#0c1014" fill-opacity="0.85" stroke="#ffffff" stroke-opacity="0.4" stroke-width="2"/>`;
   body += label('PAUSED', (w - textWidth('PAUSED', 2.4)) / 2, 10, 2.4, '#f2d44a', 'rgba(0,0,0,0)');
@@ -311,7 +313,6 @@ list('TQ_CY', T.quads.map((q) => q.center[1]));
 list('TQ_CZ', T.quads.map((q) => q.center[2]));
 list('TQ_MAT', T.quads.map((q) => matNames.indexOf(q.mat) + 1));
 list('TQ_GRP', T.quads.map((q) => GROUPS[q.group]));
-list('TQ_SIDE', T.quads.map((q) => (q.side === 'L' ? 1 : q.side === 'R' ? 2 : 0)));
 list('TQ_T', T.quads.map((q) => q.tris[0] + 1));
 // quads come grouped in draw order: first quad of each group (1-based) and one past the last
 {
@@ -334,16 +335,6 @@ list('TT_C', T.tris.map((t) => t.v[2] + 1));
   val('TO_COUNT', T.outlines.length);
   list('TO_P0', p0); list('TO_PN', pn); list('TOP', pts); list('TO_F0', f0); list('TO_FN', fn); list('TOF', fs2);
   list('TO_DETAIL', T.outlines.map((o) => (o.detail ? 1 : 0)));
-}
-{
-  const f0 = [], fn = [], fs2 = [];
-  for (const l of T.lamps) { f0.push(fs2.length + 1); fn.push(l.faces.length); for (const f of l.faces) fs2.push(f + 1); }
-  val('TL_COUNT', T.lamps.length);
-  list('TL_A', T.lamps.map((l) => l.p[0] + 1));
-  list('TL_B', T.lamps.map((l) => l.p[1] + 1));
-  list('TL_W', T.lamps.map((l) => l.w));
-  list('TL_RGB', T.lamps.map((l) => hex(l.rgb)));
-  list('TL_F0', f0); list('TL_FN', fn); list('TLF', fs2);
 }
 list('TM_COS', matNames.map((m) => matCos(T.materials[m])));
 list('TM_HUE', matNames.map((m) => T.materials[m].hue));
@@ -484,7 +475,7 @@ val('C_GLYPH', glyph0);
 val('FONT_R', FONT_CHARS.indexOf('R'));
 val('FONT_CHARS', FONT_CHARS);
 val('C_DIGIT', bigDigit0);
-for (const n of ['panel', 'wheel', 'pedal_gas', 'pedal_brake', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'minimap', 'bigmap', 'title', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
+for (const n of ['panel', 'joy_base', 'joy_knob', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'btn_orbit', 'btn_orbit_on', 'sky_orbit', 'minimap', 'bigmap', 'title', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
 val('MAP_PX', MAP_PX);
 val('MAP_BIG', MAP_BIG);
 val('SUN_X', SUN[0]);
