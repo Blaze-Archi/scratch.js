@@ -1,0 +1,691 @@
+// NOBE DRIVE — free-roam driving with a 3D node-beam ("nobe") truck, for Scratch, written in
+// JavaScript and compiled with scratch.js.
+//
+// The truck is the Nobe pickup: a node-beam mesh in 3D (physics.js) that drives on sprung wheels,
+// bends and dents in crashes, and a separate triangle mesh pinned to it (render.js) that is drawn
+// with costume stamps. The map is a 1 km square: ring road, main street, stunt park, off-road hills
+// and a crash-test wall.
+//
+// Build:  node games/nobedrive/tools/gen-assets.mjs && node bin/scratchjs.js games/nobedrive/nobedrive.js -o dist/NobeDrive.sb3
+import {
+  VN_COUNT, VN_BODY, VN_MATCH, VN_X, VN_Y, VN_Z, VN_M, VN_RM, VB_COUNT, VB_ARMS, VB_A, VB_B, VB_YIELD, VB_BREAK,
+  VS_COUNT, VS_H, VS_B, VS_K, VS_D, VS_PRE, VS_BUMP, VS_DROOP, VW_COUNT, VW_N, VW_STEER, VW_DRIVE, VW_R, VW_GRIP, VW_SIDE,
+  ENG_PEAK, ENG_IDLE, ENG_REDLINE, ENG_STALL, ENG_GEARS, ENG_REVERSE, ENG_FINAL, ENG_BRAKE, WHEEL_R, TRUCK_OZ,
+  TV_COUNT, TV_X, TV_Y, TV_Z, TV_P0, TV_PN, TP_N, TP_W, TQ_COUNT, TQ_A, TQ_B, TQ_C, TQ_D, TQ_NX, TQ_NY, TQ_NZ,
+  TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TQ_SIDE, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF,
+  TL_COUNT, TL_A, TL_B, TL_W, TL_RGB, TL_F0, TL_FN, TLF, TM_COS, TM_HUE, TM_BRIGHT, TM_SHADE,
+  BIG_FLATS, FL_COUNT, FL_V0, FL_VN, FV_X, FV_Y, FL_CX, FL_CY, FL_R, FL_COS, FL_HUE, FL_BRIGHT,
+  LN_AX, LN_AY, LN_BX, LN_BY, LN_W, LN_R,
+  SO_COUNT, SO_V0, SO_VN, SV_X, SV_Y, SV_Z, SO_F0, SO_FN, SF_V0, SF_VN, SFV, SF_NX, SF_NY, SF_NZ, SF_D, SF_COS, SF_HUE, SF_BRIGHT,
+  SO_CX, SO_CY, SO_CZ, SO_R, SO_FLAT, TR_X, TR_Y, TR_COS, TR_S, TREE_PXM,
+  RG_X0, RG_CELL, RG_N, RG_START, RG_ITEM, RG_REACH, PG_X0, PG_N, PG_START, PG_ITEM,
+  SPAWN_X, SPAWN_Y, SPAWN_HEADING, MAP_LIMIT,
+  C_BIG, C_TRI_WHITE, FONT_R, TRI_STEP, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
+  C_PANEL, C_WHEEL, C_PEDAL_GAS, C_PEDAL_BRAKE, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_MINIMAP, C_BIGMAP, C_TITLE, C_HELP,
+  MAP_PX, MAP_BIG, SUN_X, SUN_Y, SUN_Z,
+} from './gen/data.js';
+import { NOBE_COSTUMES, NOBE_BACKDROPS } from './gen/costumes.js';
+import './physics.js';
+import './render.js';
+
+// engine sound loops (games/nobe/tools/engine-audio.js): RPM and length of each loop
+const ENG_RPM = [850, 1900, 3951.6];
+const ENG_LEN = [1.553, 2.0842, 2.0043];
+const SKID_LEN = 1.2;
+const SCRAPE_LEN = 1;
+const HORN_LEN = 0.5;
+
+const AERO = 0.62; // air drag, N per (m/s)^2
+const POWER = 125000; // watts at the wheels, at most
+const STEER_LOCK = 34; // degrees
+const GRIP_G = 8.2; // the steering gives at most this much sideways pull (m/s^2) at speed
+const WHEELBASE = 2.88;
+
+// camera modes: chase, high chase, far (distance, height above the truck, pitch = the backdrop's)
+const CAM_DIST = [7.4, 9.6, 15];
+const CAM_HEIGHT = [1.45, 3.1, 6.6];
+const CAM_PITCH = [5, 12, 24];
+const CAM_BACKDROP = ['sky_low', 'sky_chase', 'sky_high'];
+
+// ------------------------------------------------------------------ sound state (read by the sound sprites)
+// loop voices: 0-2 engine layers (idle, low, mid), 3 tyre skid, 4 body scrape, 5 horn
+const vVol = [0, 0, 0, 0, 0, 0];
+const vPitch = [0, 0, 0, 0, 0, 0];
+const vRate = [1, 1, 1, 1, 1, 1];
+const vLen = [1, 1, 1, 1, 1, 1];
+const vPos = [99, 99, 99, 99, 99, 99];
+const vTime = [0, 0, 0, 0, 0, 0];
+const vSentVol = [0, 0, 0, 0, 0, 0];
+const vSentPitch = [0, 0, 0, 0, 0, 0];
+let dbg = 0; // debug switches (profiling): 1 no hills, 2 no world, 4 no HUD, 8 no sound, 16 no physics
+let sfxName = '';
+let sfxVol = 0;
+let mechName = '';
+let mechVol = 0;
+
+/** One frame of a looping sound voice (runs in that voice's own sprite). Volume and pitch are only
+ * sent to the audio engine when they change: every update rebuilds its effect chain. */
+function voice(i) {
+  const vol = vVol[i];
+  if (Math.abs(vol - vSentVol[i]) > 0.4) {
+    setVolume(vol);
+    vSentVol[i] = vol;
+  }
+  if (vol > 0.5 && Math.abs(vPitch[i] - vSentPitch[i]) > 0.4) {
+    setSoundEffect('pitch', vPitch[i]);
+    vSentPitch[i] = vPitch[i];
+  }
+  const now = timer();
+  vPos[i] += (now - vTime[i]) * vRate[i];
+  vTime[i] = now;
+  // restart just before the loop point; the sound file runs on past it, so a late restart never gaps
+  if (vol > 0.5 && vPos[i] >= vLen[i] - 0.016 * vRate[i]) {
+    startSound('loop');
+    vPos[i] = 0;
+  }
+}
+
+function voiceInit(i) {
+  setVolume(0);
+  clearSoundEffects();
+  vSentVol[i] = 0;
+  vSentPitch[i] = 0;
+  vPos[i] = 99;
+  vTime[i] = timer();
+}
+
+stage({ backdrops: NOBE_BACKDROPS }, () => {
+  whenFlagClicked(() => {
+    switchBackdrop('sky_low');
+  });
+});
+
+sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
+  // game state
+  let started = false;
+  let paused = false;
+  let showMap = false;
+  let camMode = 0;
+  let camYawS = 0; // smoothed camera heading
+  let camOrbit = 0; // Q/E
+  let cx0 = 0; // smoothed camera position
+  let cy0 = 0;
+  let cz0 = 0;
+  let heading = 0; // truck heading, degrees clockwise from north
+  // controls
+  let gasIn = 0;
+  let brakeIn = 0;
+  let steerIn = 0; // -1 .. 1
+  let steerS = 0; // smoothed
+  let handIn = false;
+  let hornIn = false;
+  let touchMode = false;
+  let grab = 0; // what the pointer holds: 0 nothing, 1 wheel, 2 gas, 3 brake, 4 button
+  let wheelTurn = 0; // touch steering wheel angle (degrees)
+  let lastKey = '';
+  let keyWas = false;
+  // drivetrain
+  let gear = 1;
+  let rpm = 800;
+  let load = 0;
+  let shiftTimer = 0;
+  let speedKmh = 0;
+  let wheelSpeed = 0;
+  let grounded = false;
+  let lastGas = 0;
+  let damage = 0;
+  let impactCool = 0;
+  let fps = 30;
+  let fpsTimer = 0;
+  let fpsFrames = 0;
+
+  // ---------------------------------------------------------------- setup
+
+  /** Copy the map's solids into the physics (planes, bounding spheres, grid). */
+  function setupWorldPhysics() {
+    plx.length = 0;
+    ply.length = 0;
+    plz.length = 0;
+    pld.length = 0;
+    for (let f = 0; f < SF_NX.length; f++) {
+      plx.push(SF_NX[f]);
+      ply.push(SF_NY[f]);
+      plz.push(SF_NZ[f]);
+      pld.push(SF_D[f]);
+    }
+    spl0.length = 0;
+    spln.length = 0;
+    scx.length = 0;
+    scy.length = 0;
+    scz.length = 0;
+    scr.length = 0;
+    smark.length = 0;
+    for (let s = 0; s < SO_COUNT; s++) {
+      spl0.push(SO_F0[s]);
+      spln.push(SO_FN[s]);
+      scx.push(SO_CX[s]);
+      scy.push(SO_CY[s]);
+      scz.push(SO_CZ[s]);
+      scr.push(SO_R[s]);
+      smark.push(0);
+    }
+    solidCount = SO_COUNT;
+    gridX0 = PG_X0;
+    gridY0 = PG_X0;
+    gridW = PG_N;
+    gridH = PG_N;
+    cellStart.length = 0;
+    for (let i = 0; i < PG_START.length; i++) cellStart.push(PG_START[i]);
+    cellSolid.length = 0;
+    for (let i = 0; i < PG_ITEM.length; i++) cellSolid.push(PG_ITEM[i]);
+  }
+
+  /** A fresh truck at (x, y) facing `head` degrees (clockwise from north), dropped from `lift`. */
+  function spawnTruck(x, y, head, lift) {
+    clearCar();
+    const c = cosd(head);
+    const s = sind(head);
+    for (let i = 0; i < VN_COUNT; i++) addNode(x + VN_X[i] * c + VN_Y[i] * s, y - VN_X[i] * s + VN_Y[i] * c, VN_Z[i] + lift, VN_M[i], VN_RM[i]);
+    bodyCount = VN_BODY;
+    matchCount = VN_MATCH;
+    for (let i = 0; i < VB_COUNT; i++) {
+      addBeam(VB_A[i], VB_B[i], VB_YIELD[i], VB_BREAK[i]);
+      if (i === VB_ARMS - 1) armsDone();
+    }
+    for (let i = 0; i < VS_COUNT; i++) addSpring(VS_H[i], VS_B[i], VS_K[i], VS_D[i], VS_PRE[i], VS_BUMP[i], VS_DROOP[i]);
+    for (let i = 0; i < VW_COUNT; i++) addWheel(VW_N[i], VW_STEER[i], VW_DRIVE[i], VW_R[i], VW_GRIP[i]);
+    setSubsteps(3);
+    carFrame();
+    gear = 1;
+    rpm = ENG_IDLE;
+    heading = head;
+    camYawS = head;
+    damage = 0;
+    for (let w = 0; w < 4; w++) wangle[w] = 0;
+  }
+
+  function resetHere() {
+    carFrame();
+    let x = carX;
+    let y = carY;
+    const lim = MAP_LIMIT - 8;
+    if (x < 0 - lim) x = 0 - lim;
+    if (x > lim) x = lim;
+    if (y < 0 - lim) y = 0 - lim;
+    if (y > lim) y = lim;
+    spawnTruck(x, y, heading, 0.6);
+    mech('start', 55);
+  }
+
+  // ---------------------------------------------------------------- input
+
+  function key(k) {
+    return keyPressed(k);
+  }
+
+  function readInput() {
+    let gas = 0;
+    let brk = 0;
+    let steer = 0;
+    if (key('up arrow') || key('w')) gas = 1;
+    if (key('down arrow') || key('s')) brk = 1;
+    if (key('left arrow') || key('a')) steer -= 1;
+    if (key('right arrow') || key('d')) steer += 1;
+    handIn = key('space');
+    hornIn = key('h');
+    if (keyPressed('any')) touchMode = false;
+    // one pointer (Scratch follows one finger): wheel, pedals or a button
+    if (mouseDown()) {
+      const mx = mouseX();
+      const my = mouseY();
+      if (!touchMode) {
+        touchMode = true;
+        grab = 4; // the first touch only shows the controls
+      }
+      if (grab === 0) {
+        if ((mx + 160) * (mx + 160) + (my + 112) * (my + 112) < 66 * 66) grab = 1;
+        else if (mx > 120 && mx < 180 && my < -60) grab = 3;
+        else if (mx >= 180 && my < -60) grab = 2;
+        else {
+          grab = 4;
+          press(mx, my);
+        }
+      }
+      if (grab === 1) {
+        // the wheel follows the finger around its centre; holding it drives
+        let a = atand((mx + 160) / (my + 112));
+        if (my + 112 < 0) a += 180;
+        if (a > 180) a -= 360;
+        if (a < -135) a = -135;
+        if (a > 135) a = 135;
+        wheelTurn = a;
+        steer = a / 120;
+        if (gear < 0) brk = 1;
+        else gas = 1;
+      } else if (grab === 2) gas = 1;
+      else if (grab === 3) brk = 1;
+    } else grab = 0;
+    if (grab !== 1) wheelTurn *= 0.6;
+    if (steer > 1) steer = 1;
+    if (steer < -1) steer = -1;
+    gasIn = gas;
+    brakeIn = brk;
+    steerIn = steer;
+  }
+
+  /** Touch buttons (top right): RESET, CAM, MAP, HORN. */
+  function press(mx, my) {
+    if (my > 140 && mx > 34) {
+      if (mx > 178) resetHere();
+      else if (mx > 116) nextCamera();
+      else if (mx > 54) showMap = !showMap;
+    } else if (!started) start();
+  }
+
+  function nextCamera() {
+    camMode = (camMode + 1) % 3;
+    switchBackdrop(CAM_BACKDROP[camMode]);
+  }
+
+  function start() {
+    started = true;
+    mech('start', 55);
+  }
+
+  // ---------------------------------------------------------------- driving
+
+  function drivetrain() {
+    // gas and brake: brake to a stop, then reverse; gas from reverse brings drive back
+    if (brakeIn > 0 && gasIn === 0 && carSpeed < 0.6 && gear >= 1) gear = -1;
+    if (gasIn > 0 && gear < 0 && carSpeed > -0.6) gear = 1;
+    let gas = gasIn;
+    let brk = brakeIn;
+    if (gear < 0) {
+      gas = brakeIn;
+      brk = gasIn;
+    }
+    // wheel speed from the driven wheels' rolling (metres per frame -> m/s)
+    let ws = 0;
+    let touching = 0;
+    for (let w = 0; w < wheelCount; w++) {
+      ws += wspin[w];
+      if (wtouch[w] > 0) touching++;
+    }
+    wheelSpeed = Math.abs(ws / wheelCount) * 30;
+    grounded = touching > 1;
+    let ratio = ENG_REVERSE;
+    if (gear > 0) ratio = ENG_GEARS[gear - 1];
+    const lock = (wheelSpeed / (6.2832 * WHEEL_R)) * 60 * ratio * ENG_FINAL; // RPM with the converter locked
+    load += (gas - load) * 0.3;
+    // the torque converter slips below its stall speed, so the engine flares up on its own
+    const flare = ENG_IDLE + gas * (ENG_STALL - ENG_IDLE);
+    let target = lock;
+    if (target < flare) target = flare;
+    if (!grounded && gas > 0) target = Math.max(target, ENG_REDLINE * 0.92);
+    rpm += (target - rpm) * 0.35;
+    // automatic gearbox
+    if (shiftTimer > 0) shiftTimer--;
+    else if (gear > 0 && grounded) {
+      const up = 1900 + 3300 * load;
+      if (lock > up && gear < 6) {
+        gear++;
+        shiftTimer = 9;
+        mech('clunk', 18);
+      } else if (gear > 1 && lock < 1100 + 1600 * load && (lock * ENG_GEARS[gear - 2]) / ratio < up - 500) {
+        gear--;
+        shiftTimer = 6;
+      }
+    }
+    // engine force at the wheels (falls off past the torque peak, capped by power)
+    let force = 0;
+    if (gas > 0 && rpm < ENG_REDLINE) {
+      let tq = 1 - ((rpm - 3600) / 4300) * ((rpm - 3600) / 4300);
+      if (tq < 0.55) tq = 0.55;
+      if (lock < flare) tq *= 1.3;
+      if (shiftTimer > 0) tq *= 0.35;
+      force = (gas * ENG_PEAK * tq * ratio) / ENG_GEARS[0];
+      const cap = POWER / Math.max(4, Math.abs(carSpeed));
+      if (force > cap) force = cap;
+      if (gear < 0) force = 0 - force;
+    }
+    // air drag through the tyres (only on the ground)
+    if (grounded) force -= AERO * carSpeed * Math.abs(carSpeed);
+    driveForce = force;
+    brakeForce = brk * ENG_BRAKE;
+    if (gas === 0 && brk === 0 && Math.abs(carSpeed) < 0.4) brakeForce = ENG_BRAKE * 0.25; // parked
+    handbrake = handIn;
+    // steering: smoothed, and less lock as the speed rises
+    let rate = 0.14;
+    if (Math.abs(steerIn) < Math.abs(steerS)) rate = 0.22;
+    steerS += (steerIn - steerS) * rate;
+    const v = Math.abs(carSpeed);
+    let lockDeg = atand((WHEELBASE * GRIP_G) / (v * v + 0.01));
+    if (lockDeg > STEER_LOCK) lockDeg = STEER_LOCK;
+    steerAngle = steerS * lockDeg;
+    lastGas = gas;
+  }
+
+  // ---------------------------------------------------------------- after the physics
+
+  function afterPhysics() {
+    carFrame();
+    heading = atand(fwdX / fwdY);
+    if (fwdY < 0) heading += 180;
+    speedKmh = Math.abs(carSpeed) * 3.6;
+    // damage: how much the beams have bent and snapped
+    damage = Math.min(100, Math.round(bentTotal * 9 + snappedTotal * 4));
+    // impacts
+    if (impactCool > 0) impactCool--;
+    if (impact > 0.05 && impactCool === 0) {
+      if (impact > 0.2) sfx('crash', 90);
+      else if (impact > 0.1) sfx('crunch', 70);
+      else sfx('thud', 55);
+      impactCool = 8;
+    } else if (thump > 0.06 && impactCool === 0) {
+      sfx('thud', Math.min(80, thump * 500));
+      impactCool = 6;
+    }
+    if (snapped > 0) sfx('glass', 45);
+    // fell through the world? (should not happen) put it back
+    if (carZ < -20) resetHere();
+  }
+
+  // ---------------------------------------------------------------- camera
+
+  function updateCamera() {
+    let d = heading + camOrbit - camYawS;
+    d = ((d % 360) + 540) % 360 - 180;
+    camYawS += d * 0.12;
+    const dist = CAM_DIST[camMode];
+    const tx = carX - sind(camYawS) * dist;
+    const ty = carY - cosd(camYawS) * dist;
+    const tz = Math.max(carZ + CAM_HEIGHT[camMode], 0.8);
+    cx0 += (tx - cx0) * 0.35;
+    cy0 += (ty - cy0) * 0.35;
+    cz0 += (tz - cz0) * 0.25;
+    setCamera(cx0, cy0, cz0, camYawS, CAM_PITCH[camMode]);
+  }
+
+  // ---------------------------------------------------------------- HUD
+
+  function stampAt(c, x, y) {
+    switchCostume(C_BIG);
+    goToXY(x, y);
+    switchCostume(c);
+    setSize(100);
+    pointInDirection(90);
+    stamp();
+    drawCalls++;
+  }
+
+  function drawText(s, x, y) {
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch !== ' ') {
+        let k = 0;
+        for (let j = 0; j < FONT_CHARS.length; j++) {
+          if (FONT_CHARS[j] === ch) k = j;
+        }
+        stampAt(C_GLYPH + k, x + i * 12, y);
+      }
+    }
+  }
+
+  function drawHud() {
+    clearEffects();
+    // speed and gear
+    let px0 = -236;
+    let py0 = -122;
+    if (touchMode) py0 = 118;
+    stampAt(C_PANEL, px0, py0);
+    const digits = String(Math.round(speedKmh));
+    for (let i = 0; i < digits.length; i++) stampAt(C_DIGIT + Number(digits[i]), px0 + 8 + (i + 3 - digits.length) * 22, py0 + 36);
+    if (gear < 0) stampAt(C_GLYPH + FONT_R, px0 + 106, py0 + 16);
+    else stampAt(C_GLYPH + gear, px0 + 106, py0 + 16);
+    const dm = String(damage);
+    for (let i = 0; i < dm.length; i++) stampAt(C_GLYPH + Number(dm[i]), px0 + 58 + i * 12, py0 + 16);
+    // minimap: the truck as a dot
+    if (!showMap) {
+      const mx = 168;
+      const my = touchMode ? 74 : 112;
+      stampAt(C_MINIMAP, mx, my);
+      setPenColor(rgb(255, 60, 40));
+      setPenSize(5);
+      switchCostume(C_BIG);
+      goToXY(mx + (carX / (2 * MAP_LIMIT + 20)) * MAP_PX, my + (carY / (2 * MAP_LIMIT + 20)) * MAP_PX);
+      penDown();
+      penUp();
+    } else {
+      stampAt(C_BIGMAP, 0, 0);
+      setPenColor(rgb(255, 60, 40));
+      setPenSize(8);
+      switchCostume(C_BIG);
+      goToXY((carX / (2 * MAP_LIMIT + 20)) * MAP_BIG, (carY / (2 * MAP_LIMIT + 20)) * MAP_BIG);
+      penDown();
+      penUp();
+    }
+    if (touchMode) {
+      // steering wheel, pedals, buttons
+      switchCostume(C_BIG);
+      goToXY(-160, -112);
+      switchCostume(C_WHEEL);
+      setSize(100);
+      pointInDirection(90 + wheelTurn);
+      stamp();
+      stampAt(C_PEDAL_BRAKE, 150, -128);
+      stampAt(C_PEDAL_GAS, 206, -122);
+      stampAt(C_BTN_RESET, 208, 162);
+      stampAt(C_BTN_CAM, 148, 162);
+      stampAt(C_BTN_MAP, 88, 162);
+    }
+    if (!started) stampAt(C_TITLE, 0, 30);
+    if (paused) stampAt(C_HELP, 0, 0);
+  }
+
+  // ---------------------------------------------------------------- sound
+
+  function sfx(name, vol) {
+    sfxName = name;
+    sfxVol = vol;
+    broadcast('sfx');
+  }
+
+  function mech(name, vol) {
+    mechName = name;
+    mechVol = vol;
+    broadcast('mech');
+  }
+
+  function engineSound() {
+    const r = rpm;
+    let w0 = 0;
+    let w1 = 0;
+    let w2 = 0;
+    if (r < 1150) w0 = 1;
+    else if (r < 1550) {
+      const t = ((r - 1150) / 400) * 90;
+      w0 = cosd(t);
+      w1 = sind(t);
+    } else if (r < 2500) w1 = 1;
+    else if (r < 3100) {
+      const t = ((r - 2500) / 600) * 90;
+      w1 = cosd(t);
+      w2 = sind(t);
+    } else w2 = 1;
+    let level = 0;
+    if (started && !paused) level = (0.27 + 0.36 * Math.min(1, r / 6000)) * (0.55 + 0.45 * load) * 100;
+    vVol[0] = level * w0;
+    vVol[1] = level * w1;
+    vVol[2] = level * w2;
+    for (let i = 0; i < 3; i++) {
+      let rr = r / ENG_RPM[i];
+      if (rr < 0.2) rr = 0.2;
+      vRate[i] = rr;
+      vPitch[i] = Math.log2(rr) * 120;
+    }
+    // tyres sliding, body scraping, horn
+    let slide = 0;
+    for (let w = 0; w < wheelCount; w++) slide += wslip[w];
+    let skid = 0;
+    if (started && !paused && grounded) skid = Math.min(70, slide * 140);
+    vVol[3] += (skid - vVol[3]) * 0.4;
+    vPitch[3] = Math.min(30, Math.abs(carSpeed) * 0.9) - 10;
+    let scr = 0;
+    if (started && !paused) scr = Math.min(75, scrape * 600);
+    vVol[4] += (scr - vVol[4]) * 0.5;
+    vVol[5] = 0;
+    if (hornIn && !paused) vVol[5] = 58;
+  }
+
+  // ---------------------------------------------------------------- the frame
+
+  function measureFps() {
+    fpsFrames++;
+    if (timer() - fpsTimer > 1) {
+      fps = fpsFrames / (timer() - fpsTimer);
+      fpsTimer = timer();
+      fpsFrames = 0;
+    }
+  }
+
+  function render() {
+    frameNo++;
+    drawCalls = 0;
+    eraseAll();
+    if (dbg % 2 < 1) drawHills();
+    if (dbg % 4 < 2) drawWorld();
+    if (dbg % 8 < 4) drawHud();
+  }
+
+  function tick() {
+    readInput();
+    if (!started && (keyPressed('any') || (mouseDown() && grab === 4))) start();
+    if (!paused && dbg % 32 < 16) {
+      if (started) drivetrain();
+      else {
+        driveForce = 0;
+        brakeForce = ENG_BRAKE * 0.25;
+        steerAngle = 0;
+      }
+      stepPhysics();
+      afterPhysics();
+    }
+    updateCamera();
+    render();
+    if (dbg % 16 < 8) engineSound();
+    else {
+      for (let i = 0; i < 6; i++) vVol[i] = 0;
+    }
+    measureFps();
+  }
+
+  whenKeyPressed('r', () => resetHere());
+  whenKeyPressed('t', () => spawnTruck(SPAWN_X, SPAWN_Y, SPAWN_HEADING, 0.6));
+  whenKeyPressed('c', () => nextCamera());
+  whenKeyPressed('m', () => {
+    showMap = !showMap;
+  });
+  whenKeyPressed('p', () => {
+    paused = !paused;
+  });
+  whenKeyPressed('q', () => {
+    camOrbit -= 45;
+  });
+  whenKeyPressed('e', () => {
+    camOrbit += 45;
+  });
+
+  whenFlagClicked(() => {
+    started = false;
+    paused = false;
+    showMap = false;
+    camMode = 0;
+    camOrbit = 0;
+    touchMode = false;
+    grab = 0;
+    setRotationStyle('all around');
+    setupWorldPhysics();
+    truckRenderInit();
+    worldRenderInit();
+    spawnTruck(SPAWN_X, SPAWN_Y, SPAWN_HEADING, 0.05);
+    for (let i = 0; i < 30; i++) stepPhysics();
+    cx0 = carX - sind(heading) * CAM_DIST[0];
+    cy0 = carY - cosd(heading) * CAM_DIST[0];
+    cz0 = carZ + CAM_HEIGHT[0];
+    fpsTimer = timer();
+    vLen[0] = ENG_LEN[0];
+    vLen[1] = ENG_LEN[1];
+    vLen[2] = ENG_LEN[2];
+    vLen[3] = SKID_LEN;
+    vLen[4] = SCRAPE_LEN;
+    vLen[5] = HORN_LEN;
+    forever(() => {
+      tick();
+    });
+  });
+});
+
+sprite('Engine idle', { sounds: [{ name: 'loop', file: 'assets/engine-idle.wav' }], visible: false }, () => {
+  whenFlagClicked(() => {
+    voiceInit(0);
+    while (true) voice(0);
+  });
+});
+sprite('Engine low', { sounds: [{ name: 'loop', file: 'assets/engine-low.wav' }], visible: false }, () => {
+  whenFlagClicked(() => {
+    voiceInit(1);
+    while (true) voice(1);
+  });
+});
+sprite('Engine mid', { sounds: [{ name: 'loop', file: 'assets/engine-mid.wav' }], visible: false }, () => {
+  whenFlagClicked(() => {
+    voiceInit(2);
+    while (true) voice(2);
+  });
+});
+sprite('Tyres', { sounds: [{ name: 'loop', file: 'assets/sfx-skid.wav' }], visible: false }, () => {
+  whenFlagClicked(() => {
+    voiceInit(3);
+    while (true) voice(3);
+  });
+});
+sprite('Scrape', { sounds: [{ name: 'loop', file: 'assets/sfx-scrape.wav' }], visible: false }, () => {
+  whenFlagClicked(() => {
+    voiceInit(4);
+    while (true) voice(4);
+  });
+});
+sprite('Horn', { sounds: [{ name: 'loop', file: 'assets/sfx-horn.wav' }], visible: false }, () => {
+  whenFlagClicked(() => {
+    voiceInit(5);
+    while (true) voice(5);
+  });
+});
+sprite('Impacts', {
+  sounds: [
+    { name: 'thud', file: 'assets/sfx-thud.wav' },
+    { name: 'crunch', file: 'assets/sfx-crunch.wav' },
+    { name: 'crash', file: 'assets/sfx-crash.wav' },
+    { name: 'glass', file: 'assets/sfx-glass.wav' },
+  ],
+  visible: false,
+}, () => {
+  whenIReceive('sfx', () => {
+    setVolume(sfxVol);
+    startSound(sfxName);
+  });
+});
+sprite('Mechanical', {
+  sounds: [
+    { name: 'start', file: 'assets/sfx-start.wav' },
+    { name: 'clunk', file: 'assets/sfx-clunk.wav' },
+    { name: 'pop', file: 'assets/sfx-pop.wav' },
+  ],
+  visible: false,
+}, () => {
+  whenIReceive('mech', () => {
+    setVolume(mechVol);
+    clearSoundEffects();
+    startSound(mechName);
+  });
+});

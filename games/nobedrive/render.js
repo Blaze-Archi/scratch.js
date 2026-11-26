@@ -1,0 +1,1060 @@
+// NOBE DRIVE renderer: a 3D view drawn with costume stamps and the pen, written in the scratch.js
+// dialect (used by the main sprite).
+//
+// Triangles: Scratch can only scale a costume evenly and turn it, so every triangle is drawn as two
+// right triangles (split at the foot of the altitude onto its longest side). A right triangle is
+// fixed by one angle: costume k of a set is the right triangle with angle 2k degrees, hypotenuse
+// 100 px. Its rotation centre is at one end of the hypotenuse, so "go to" that corner, point along
+// the hypotenuse, set the size to its length, stamp. Colours come from three costume sets (white,
+// pastel, vivid) through the colour and brightness effects.
+//
+// The camera never rolls and keeps a fixed pitch per camera mode, so the sky and the grass are the
+// stage backdrop and the distant hills are a strip of 4 costumes that slides with the heading. On
+// top: the flat ground patches (roads, yards), painted road lines, then every object (solids, trees,
+// the truck) far to near from depth buckets (the painter's algorithm), then the HUD.
+
+const FOCAL = 343; // 70 degree field of view across the 480 px stage
+const NEAR = 0.5; // near clipping plane (metres)
+const CLIP_X = 262; // screen clipping rectangle (a little bigger than the stage)
+const CLIP_Y = 202;
+const DRAW_FAR = 165; // solids fade out between FADE_FROM and DRAW_FAR
+const FADE_FROM = 120;
+const FLAT_FAR = 260; // ground patches
+const TREE_FAR = 125;
+const LINE_FAR = 110; // painted road lines
+const GATHER_EVERY = 6; // frames between rebuilding the list of things that could be in view
+const BUCKETS = 48;
+const BUCKET_M = 5;
+
+// ------------------------------------------------------------------ camera (set by setCamera)
+let camX = 0;
+let camY = 0;
+let camZ = 2;
+let camYaw = 0; // degrees, clockwise from north
+let camPitch = 12; // degrees down
+let crx = 1; // right axis (horizontal)
+let cry = 0;
+let cfx = 0; // forward axis
+let cfy = 1;
+let cfz = 0;
+let cux = 0; // up axis
+let cuy = 0;
+let cuz = 1;
+// a point in camera space (results of toCamera)
+let kx = 0;
+let ky = 0;
+let kz = 0;
+
+let frameNo = 0;
+let drawCalls = 0;
+let nFlat = 0; // counters for profiling
+let nSolid = 0;
+let nTree = 0;
+let nTri = 0;
+let nClip = 0;
+let triBase = 2; // costume of angle 0 in the current colour set
+
+function setCamera(x, y, z, yaw, pitch) {
+  camX = x;
+  camY = y;
+  camZ = z;
+  camYaw = yaw;
+  camPitch = pitch;
+  const ps = sind(yaw);
+  const pc = cosd(yaw);
+  const ts = sind(pitch);
+  const tc = cosd(pitch);
+  crx = pc;
+  cry = 0 - ps;
+  cfx = ps * tc;
+  cfy = pc * tc;
+  cfz = 0 - ts;
+  cux = ps * ts;
+  cuy = pc * ts;
+  cuz = tc;
+}
+
+function toCamera(x, y, z) {
+  const dx = x - camX;
+  const dy = y - camY;
+  const dz = z - camZ;
+  kx = dx * crx + dy * cry;
+  ky = dx * cux + dy * cuy + dz * cuz;
+  kz = dx * cfx + dy * cfy + dz * cfz;
+}
+
+// ------------------------------------------------------------------ triangles
+
+/** Stamp the screen triangle (x1, y1) (x2, y2) (x3, y3) if it is counter-clockwise (faces us). */
+function tri(x1, y1, x2, y2, x3, y3) {
+  const ux = x2 - x1;
+  const uy = y2 - y1;
+  const vx = x3 - x1;
+  const vy = y3 - y1;
+  const s = ux * vy - uy * vx;
+  if (s > 5) {
+    const d12 = ux * ux + uy * uy;
+    const d13 = vx * vx + vy * vy;
+    const d23 = (x3 - x2) * (x3 - x2) + (y3 - y2) * (y3 - y2);
+    if (d23 >= d12 && d23 >= d13) triCore(x1, y1, x2, y2, x3, y3, s, d12, d13, d23);
+    else if (d13 >= d12) triCore(x2, y2, x3, y3, x1, y1, s, d23, d12, d13);
+    else triCore(x3, y3, x1, y1, x2, y2, s, d13, d23, d12);
+  }
+}
+
+/** A, B, C counter-clockwise with BC the longest side; dab = |AB|^2, dca = |CA|^2, dbc = |BC|^2,
+ * s = twice the area. Two right-triangle stamps: one on AB, one on CA. */
+function triCore(ax, ay, bx, by, cx, cy, s, dab, dca, dbc) {
+  // the angles at B and C (law of cosines: 2 (A - B).(C - B) = dab + dbc - dca)
+  const beta = atand((s + s) / (dab + dbc - dca));
+  const gamma = atand((s + s) / (dca + dbc - dab));
+  // Scratch direction of B -> C, turned half way round
+  let e = -90 - atand((cy - by) / (cx - bx));
+  if (cx < bx) e += 180;
+  switchCostume(C_BIG);
+  goToXY(ax, ay);
+  switchCostume(triBase + Math.round((90 - beta) / TRI_STEP));
+  setSize(Math.sqrt(dab));
+  pointInDirection(e - beta);
+  stamp();
+  switchCostume(C_BIG);
+  goToXY(cx, cy);
+  switchCostume(triBase + Math.round(gamma / TRI_STEP));
+  setSize(Math.sqrt(dca));
+  pointInDirection(e + gamma);
+  stamp();
+  drawCalls += 2;
+  nTri++;
+}
+
+/** Colour for the next triangles: costume set, colour effect, brightness effect. */
+function paint(base, hue, bright) {
+  triBase = base;
+  setEffect('color', hue);
+  setEffect('brightness', bright);
+}
+
+// ------------------------------------------------------------------ polygons with clipping
+// Camera-space vertices go into pgx/pgy/pgz (polyAdd); polyDraw clips them at the near plane, projects
+// them, clips them to the screen if they stick out, and fills the result as a fan of triangles.
+const pgx = [];
+const pgy = [];
+const pgz = [];
+const ox = []; // screen polygon
+const oy = [];
+const tx = []; // scratch for the screen clipper
+const ty = [];
+
+function polyStart() {
+  pgx.length = 0;
+  pgy.length = 0;
+  pgz.length = 0;
+}
+
+function polyAdd(x, y, z) {
+  pgx.push(x);
+  pgy.push(y);
+  pgz.push(z);
+}
+
+let outL = false; // which screen edges the polygon crosses
+let outR = false;
+let outB = false;
+let outT = false;
+
+function polyDraw() {
+  const n = pgx.length;
+  ox.length = 0;
+  oy.length = 0;
+  outL = false;
+  outR = false;
+  outB = false;
+  outT = false;
+  for (let i = 0; i < n; i++) {
+    const az = pgz[i];
+    const j = (i + 1) % n;
+    const bz = pgz[j];
+    if (az >= NEAR) project(pgx[i], pgy[i], az);
+    if ((az >= NEAR) !== (bz >= NEAR)) {
+      // the edge crosses the near plane
+      const t = (NEAR - az) / (bz - az);
+      project(pgx[i] + (pgx[j] - pgx[i]) * t, pgy[i] + (pgy[j] - pgy[i]) * t, NEAR);
+    }
+  }
+  if (outR || outL || outT || outB) nClip++;
+  if (outR) clipEdge(1, 0, CLIP_X);
+  if (outL) clipEdge(-1, 0, CLIP_X);
+  if (outT) clipEdge(0, 1, CLIP_Y);
+  if (outB) clipEdge(0, -1, CLIP_Y);
+  const m = ox.length;
+  for (let i = 2; i < m; i++) tri(ox[0], oy[0], ox[i - 1], oy[i - 1], ox[i], oy[i]);
+}
+
+function project(x, y, z) {
+  const sx = (FOCAL * x) / z;
+  const sy = (FOCAL * y) / z;
+  ox.push(sx);
+  oy.push(sy);
+  if (sx > CLIP_X) outR = true;
+  else if (sx < 0 - CLIP_X) outL = true;
+  if (sy > CLIP_Y) outT = true;
+  else if (sy < 0 - CLIP_Y) outB = true;
+}
+
+/** Sutherland-Hodgman against one screen edge: keep the side where x * ex + y * ey <= lim. */
+function clipEdge(ex, ey, lim) {
+  const n = ox.length;
+  if (n > 0) {
+    tx.length = 0;
+    ty.length = 0;
+    let px2 = ox[n - 1];
+    let py2 = oy[n - 1];
+    let dp = px2 * ex + py2 * ey - lim;
+    for (let i = 0; i < n; i++) {
+      const cx = ox[i];
+      const cy = oy[i];
+      const dc = cx * ex + cy * ey - lim;
+      if ((dp <= 0) !== (dc <= 0)) {
+        const t = dp / (dp - dc);
+        tx.push(px2 + (cx - px2) * t);
+        ty.push(py2 + (cy - py2) * t);
+      }
+      if (dc <= 0) {
+        tx.push(cx);
+        ty.push(cy);
+      }
+      px2 = cx;
+      py2 = cy;
+      dp = dc;
+    }
+    ox.length = 0;
+    oy.length = 0;
+    for (let i = 0; i < tx.length; i++) {
+      ox.push(tx[i]);
+      oy.push(ty[i]);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ pen helpers
+
+/** Pen line between two camera-space points (clipped at the near plane), width in metres. */
+function line3(ax, ay, az, bx, by, bz, width) {
+  if (az >= NEAR || bz >= NEAR) {
+    let x0 = ax;
+    let y0 = ay;
+    let z0 = az;
+    let x1 = bx;
+    let y1 = by;
+    let z1 = bz;
+    if (z0 < NEAR) {
+      const t = (NEAR - z0) / (z1 - z0);
+      x0 += (x1 - x0) * t;
+      y0 += (y1 - y0) * t;
+      z0 = NEAR;
+    } else if (z1 < NEAR) {
+      const t = (NEAR - z1) / (z0 - z1);
+      x1 += (x0 - x1) * t;
+      y1 += (y0 - y1) * t;
+      z1 = NEAR;
+    }
+    setPenSize((FOCAL * width * 2) / (z0 + z1) + 0.6);
+    switchCostume(C_BIG);
+    goToXY((FOCAL * x0) / z0, (FOCAL * y0) / z0);
+    penDown();
+    goToXY((FOCAL * x1) / z1, (FOCAL * y1) / z1);
+    penUp();
+    drawCalls += 2;
+  }
+}
+
+// ================================================================== the truck
+// The visual mesh is pinned to the physics nodes. In rigid mode the body keeps its shape, so the
+// mesh is posed once (in the rigid frame, whenever the physics takes a new rest shape) and moved as
+// a whole: one 3x3 matrix per frame. In nobe mode every vertex is mixed from its nodes each frame.
+const tvx = []; // vertices in the rigid frame
+const tvy = [];
+const tvz = [];
+const tqnx = []; // quad normals and centres in the rigid frame
+const tqny = [];
+const tqnz = [];
+const tqcx = [];
+const tqcy = [];
+const tqcz = [];
+let tvVersion = -1;
+const tcx = []; // vertices in camera space this frame
+const tcy = [];
+const tcz = [];
+const tsx = []; // ... on the screen
+const tsy = [];
+const tok = []; // 1: in front of the camera and on the screen
+const tdone = [];
+const ncx = []; // body nodes in camera space (nobe mode)
+const ncy = [];
+const ncz = [];
+const qvis = []; // quad faces the camera
+const qlit = []; // quad's sunlight (-1..1)
+let truckRigid = false;
+let m00 = 1; // rigid frame -> camera space: M v + mt
+let m01 = 0;
+let m02 = 0;
+let m10 = 0;
+let m11 = 1;
+let m12 = 0;
+let m20 = 0;
+let m21 = 0;
+let m22 = 1;
+let mt0 = 0;
+let mt1 = 0;
+let mt2 = 0;
+let sideView = false; // the camera looks at a side of the truck
+let nearSide = 1; // 1 = left, 2 = right
+const wangle = [0, 0, 0, 0]; // tyre spin (degrees)
+
+function truckRenderInit() {
+  // (Scratch lists only grow with push: assigning past the end does nothing)
+  tvx.length = 0;
+  tvy.length = 0;
+  tvz.length = 0;
+  tcx.length = 0;
+  tcy.length = 0;
+  tcz.length = 0;
+  tsx.length = 0;
+  tsy.length = 0;
+  tok.length = 0;
+  tdone.length = 0;
+  for (let i = 0; i < TV_COUNT; i++) {
+    tvx.push(TV_X[i]);
+    tvy.push(TV_Y[i]);
+    tvz.push(TV_Z[i]);
+    tcx.push(0);
+    tcy.push(0);
+    tcz.push(1);
+    tsx.push(0);
+    tsy.push(0);
+    tok.push(0);
+    tdone.push(-1);
+  }
+  qvis.length = 0;
+  qlit.length = 0;
+  tqnx.length = 0;
+  tqny.length = 0;
+  tqnz.length = 0;
+  tqcx.length = 0;
+  tqcy.length = 0;
+  tqcz.length = 0;
+  for (let q = 0; q < TQ_COUNT; q++) {
+    qvis.push(0);
+    qlit.push(0);
+    tqnx.push(TQ_NX[q]);
+    tqny.push(TQ_NY[q]);
+    tqnz.push(TQ_NZ[q]);
+    tqcx.push(TQ_CX[q]);
+    tqcy.push(TQ_CY[q]);
+    tqcz.push(TQ_CZ[q]);
+  }
+  ncx.length = 0;
+  ncy.length = 0;
+  ncz.length = 0;
+  for (let i = 0; i < 24; i++) {
+    ncx.push(0);
+    ncy.push(0);
+    ncz.push(1);
+  }
+  tvVersion = -1;
+}
+
+/** The visual mesh in the rigid frame, from where the nodes are now. */
+function rebuildTruckShape() {
+  for (let v = 0; v < TV_COUNT; v++) {
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    const end = TV_P0[v] + TV_PN[v];
+    for (let k = TV_P0[v]; k < end; k++) {
+      const n = TP_N[k - 1] - 1;
+      const w = TP_W[k - 1];
+      x += px[n] * w;
+      y += py[n] * w;
+      z += pz[n] * w;
+    }
+    x -= mcx;
+    y -= mcy;
+    z -= mcz;
+    tvx[v] = x * mrx + y * mry + z * mrz;
+    tvy[v] = x * mfx + y * mfy + z * mfz;
+    tvz[v] = x * mux + y * muy + z * muz;
+  }
+  for (let q = 0; q < TQ_COUNT; q++) {
+    const a = TQ_A[q] - 1;
+    const b = TQ_B[q] - 1;
+    const c = TQ_C[q] - 1;
+    const d = TQ_D[q] - 1;
+    const ux = tvx[c] - tvx[a];
+    const uy = tvy[c] - tvy[a];
+    const uz = tvz[c] - tvz[a];
+    const vx = tvx[d] - tvx[b];
+    const vy = tvy[d] - tvy[b];
+    const vz = tvz[d] - tvz[b];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz) + 0.000001;
+    tqnx[q] = nx / l;
+    tqny[q] = ny / l;
+    tqnz[q] = nz / l;
+    tqcx[q] = (tvx[a] + tvx[b] + tvx[c] + tvx[d]) * 0.25;
+    tqcy[q] = (tvy[a] + tvy[b] + tvy[c] + tvy[d]) * 0.25;
+    tqcz[q] = (tvz[a] + tvz[b] + tvz[c] + tvz[d]) * 0.25;
+  }
+  tvVersion = shapeVersion;
+}
+
+/** Camera-space and screen position of visual vertex v (computed once per frame). */
+function tvert(v) {
+  if (tdone[v] !== frameNo) {
+    tdone[v] = frameNo;
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    if (truckRigid) {
+      const a = tvx[v];
+      const b = tvy[v];
+      const c = tvz[v];
+      x = m00 * a + m01 * b + m02 * c + mt0;
+      y = m10 * a + m11 * b + m12 * c + mt1;
+      z = m20 * a + m21 * b + m22 * c + mt2;
+    } else {
+      const end = TV_P0[v] + TV_PN[v];
+      for (let k = TV_P0[v]; k < end; k++) {
+        const n = TP_N[k - 1] - 1;
+        const w = TP_W[k - 1];
+        x += ncx[n] * w;
+        y += ncy[n] * w;
+        z += ncz[n] * w;
+      }
+    }
+    tcx[v] = x;
+    tcy[v] = y;
+    tcz[v] = z;
+    tok[v] = 0;
+    if (z >= NEAR) {
+      const sx = (FOCAL * x) / z;
+      const sy = (FOCAL * y) / z;
+      tsx[v] = sx;
+      tsy[v] = sy;
+      if (Math.abs(sx) < CLIP_X && Math.abs(sy) < CLIP_Y) tok[v] = 1;
+    }
+  }
+}
+
+/** Where the truck is this frame: its frame relative to the camera, which faces see us. */
+function poseTruck() {
+  truckRigid = rigid;
+  let rx = mrx;
+  let ry = mry;
+  let rz = mrz;
+  let fx = mfx;
+  let fy = mfy;
+  let fz = mfz;
+  let ux = mux;
+  let uy = muy;
+  let uz = muz;
+  let ox2 = mcx;
+  let oy2 = mcy;
+  let oz2 = mcz;
+  if (truckRigid) {
+    if (tvVersion !== shapeVersion) rebuildTruckShape();
+  } else {
+    // nobe mode: the nodes in camera space; the frame from the floor nodes
+    for (let i = 0; i < bodyCount; i++) {
+      toCamera(px[i], py[i], pz[i]);
+      ncx[i] = kx;
+      ncy[i] = ky;
+      ncz[i] = kz;
+    }
+    rx = rgtX;
+    ry = rgtY;
+    rz = rgtZ;
+    fx = fwdX;
+    fy = fwdY;
+    fz = fwdZ;
+    ux = upX;
+    uy = upY;
+    uz = upZ;
+    ox2 = carX;
+    oy2 = carY;
+    oz2 = carZ;
+  }
+  m00 = crx * rx + cry * ry;
+  m01 = crx * fx + cry * fy;
+  m02 = crx * ux + cry * uy;
+  m10 = cux * rx + cuy * ry + cuz * rz;
+  m11 = cux * fx + cuy * fy + cuz * fz;
+  m12 = cux * ux + cuy * uy + cuz * uz;
+  m20 = cfx * rx + cfy * ry + cfz * rz;
+  m21 = cfx * fx + cfy * fy + cfz * fz;
+  m22 = cfx * ux + cfy * uy + cfz * uz;
+  toCamera(ox2, oy2, oz2);
+  mt0 = kx;
+  mt1 = ky;
+  mt2 = kz;
+  // the camera in the truck's frame: which faces look at it, and how the sun lights them
+  const dx = camX - ox2;
+  const dy = camY - oy2;
+  const dz = camZ - oz2;
+  const cx = dx * rx + dy * ry + dz * rz;
+  const cy = dx * fx + dy * fy + dz * fz;
+  const cz = dx * ux + dy * uy + dz * uz;
+  const sx = SUN_X * rx + SUN_Y * ry + SUN_Z * rz;
+  const sy = SUN_X * fx + SUN_Y * fy + SUN_Z * fz;
+  const sz = SUN_X * ux + SUN_Y * uy + SUN_Z * uz;
+  for (let q = 0; q < TQ_COUNT; q++) {
+    let nx = tqnx[q];
+    let ny = tqny[q];
+    let nz = tqnz[q];
+    let qx2 = tqcx[q];
+    let qy2 = tqcy[q];
+    let qz2 = tqcz[q];
+    if (!truckRigid) {
+      nx = TQ_NX[q];
+      ny = TQ_NY[q];
+      nz = TQ_NZ[q];
+      qx2 = TQ_CX[q];
+      qy2 = TQ_CY[q];
+      qz2 = TQ_CZ[q] - TRUCK_OZ;
+    }
+    qvis[q] = 0;
+    if ((cx - qx2) * nx + (cy - qy2) * ny + (cz - qz2) * nz > -0.08) qvis[q] = 1;
+    qlit[q] = nx * sx + ny * sy + nz * sz;
+  }
+  sideView = Math.abs(cx) > 0.7 * Math.abs(cy);
+  nearSide = 2;
+  if (cx < 0) nearSide = 1;
+}
+
+function drawQuad(q) {
+  const a = TQ_A[q] - 1;
+  const b = TQ_B[q] - 1;
+  const c = TQ_C[q] - 1;
+  const d = TQ_D[q] - 1;
+  tvert(a);
+  tvert(b);
+  tvert(c);
+  tvert(d);
+  const m = TQ_MAT[q] - 1;
+  paint(TM_COS[m], TM_HUE[m], TM_BRIGHT[m] + TM_SHADE[m] * qlit[q]);
+  if (tok[a] + tok[b] + tok[c] + tok[d] === 4) {
+    tri(tsx[a], tsy[a], tsx[b], tsy[b], tsx[c], tsy[c]);
+    tri(tsx[a], tsy[a], tsx[c], tsy[c], tsx[d], tsy[d]);
+  } else {
+    polyStart();
+    polyAdd(tcx[a], tcy[a], tcz[a]);
+    polyAdd(tcx[b], tcy[b], tcz[b]);
+    polyAdd(tcx[c], tcy[c], tcz[c]);
+    polyAdd(tcx[d], tcy[d], tcz[d]);
+    polyDraw();
+  }
+}
+
+/** Quads of draw group g (and, for the arches, only the given side). */
+function drawGroup(g, side) {
+  for (let q = TG_START[g] - 1; q < TG_START[g + 1] - 1; q++) {
+    if (qvis[q] === 1 && (side === 0 || TQ_SIDE[q] === side)) drawQuad(q);
+  }
+}
+
+function drawWheel(w) {
+  const k = VW_N[w];
+  toCamera(px[k], py[k], pz[k]);
+  if (kz > 1) {
+    const hx = kx;
+    const hy = ky;
+    const hz = kz;
+    // the axle (pointing right), turned with the steering on the front wheels
+    let ax = mrx;
+    let ay = mry;
+    let az = mrz;
+    if (!truckRigid) {
+      ax = rgtX;
+      ay = rgtY;
+      az = rgtZ;
+    }
+    if (VW_STEER[w] === 1) {
+      const c = cosd(steerAngle);
+      const s = sind(steerAngle);
+      let fx = mfx;
+      let fy = mfy;
+      let fz = mfz;
+      if (!truckRigid) {
+        fx = fwdX;
+        fy = fwdY;
+        fz = fwdZ;
+      }
+      ax = ax * c - fx * s;
+      ay = ay * c - fy * s;
+      az = az * c - fz * s;
+    }
+    const cx = ax * crx + ay * cry;
+    const cy = ax * cux + ay * cuy + az * cuz;
+    const cz = ax * cfx + ay * cfy + az * cfz;
+    let along = (cx * hx + cy * hy + cz * hz) / Math.sqrt(hx * hx + hy * hy + hz * hz);
+    // point the axle away from us: the far face is drawn on the costume's +x side
+    let sgn = 1;
+    if (along < 0) {
+      sgn = -1;
+      along = 0 - along;
+    }
+    const tilt = acosd(Math.min(1, along));
+    let ai = Math.round(tilt / 16.4);
+    if (ai > 5) ai = 5;
+    const dx = (cx * hz - hx * cz) * sgn;
+    const dy = (cy * hz - hy * cz) * sgn;
+    let dir = 90 - atand(dy / dx);
+    if (dx < 0) dir += 180;
+    wangle[w] += (wspin[w] * 57.3) / WHEEL_R;
+    const phase = Math.floor(wangle[w] / 90) % TYRE_PHASES;
+    switchCostume(C_BIG);
+    goToXY((FOCAL * hx) / hz, (FOCAL * hy) / hz);
+    switchCostume(C_TYRE + ai * TYRE_PHASES + phase);
+    setSize((FOCAL * WHEEL_R * 100) / (hz * TYRE_R));
+    pointInDirection(dir);
+    stamp();
+    drawCalls++;
+  }
+}
+
+/** Black outlines (the costume's 5 px strokes = 0.1 m) on edges next to a visible face, each
+ * polyline in one pen stroke. */
+function drawOutlines() {
+  setPenColor(rgb(0, 0, 0));
+  switchCostume(C_BIG);
+  for (let o = 0; o < TO_COUNT; o++) {
+    let show = false;
+    for (let f = TO_F0[o]; f < TO_F0[o] + TO_FN[o]; f++) {
+      if (qvis[TOF[f - 1] - 1] === 1) show = true;
+    }
+    if (show) {
+      const p0 = TO_P0[o];
+      const end = p0 + TO_PN[o];
+      let front = true;
+      for (let k = p0; k < end; k++) {
+        const v = TOP[k - 1] - 1;
+        tvert(v);
+        if (tcz[v] < NEAR) front = false;
+      }
+      if (front) {
+        const v0 = TOP[p0 - 1] - 1;
+        setPenSize((FOCAL * 0.085) / tcz[v0] + 0.6);
+        goToXY(tsx[v0], tsy[v0]);
+        penDown();
+        for (let k = p0 + 1; k < end; k++) {
+          const v = TOP[k - 1] - 1;
+          goToXY(tsx[v], tsy[v]);
+        }
+        penUp();
+        drawCalls += TO_PN[o];
+      }
+    }
+  }
+}
+
+function drawLamps() {
+  switchCostume(C_BIG);
+  for (let l = 0; l < TL_COUNT; l++) {
+    let show = false;
+    for (let f = TL_F0[l]; f < TL_F0[l] + TL_FN[l]; f++) {
+      if (qvis[TLF[f - 1] - 1] === 1) show = true;
+    }
+    if (show) {
+      const a = TL_A[l] - 1;
+      const b = TL_B[l] - 1;
+      tvert(a);
+      tvert(b);
+      if (tcz[a] >= NEAR && tcz[b] >= NEAR) {
+        setPenColor(TL_RGB[l]);
+        setPenSize((FOCAL * TL_W[l] * 2) / (tcz[a] + tcz[b]) + 0.6);
+        goToXY(tsx[a], tsy[a]);
+        penDown();
+        goToXY(tsx[b], tsy[b]);
+        penUp();
+        drawCalls += 2;
+      }
+    }
+  }
+}
+
+/** The whole truck, in an order that is right from every usual angle. */
+function drawTruck() {
+  poseTruck();
+  drawGroup(0, 0); // underside
+  clearEffects();
+  for (let w = 0; w < wheelCount; w++) {
+    if (!(sideView && VW_SIDE[w] === nearSide)) drawWheel(w);
+  }
+  drawGroup(1, 0); // bed
+  drawGroup(2, 0); // sides
+  drawGroup(3, 0); // front and tailgate
+  if (sideView) {
+    drawGroup(4, nearSide); // dark wheel arches
+    clearEffects();
+    for (let w = 0; w < wheelCount; w++) {
+      if (VW_SIDE[w] === nearSide) drawWheel(w);
+    }
+  }
+  drawGroup(5, 0); // cab and hood
+  drawOutlines();
+  drawLamps();
+}
+
+/** The truck's shadow: a see-through dark quad on the ground under it. */
+function drawShadow() {
+  const lift = carZ - 0.5;
+  if (lift < 5) {
+    const fl = Math.sqrt(fwdX * fwdX + fwdY * fwdY) + 0.001;
+    const fx = (fwdX / fl) * 2.55;
+    const fy = (fwdY / fl) * 2.55;
+    const rx = fy * 0.4;
+    const ry = 0 - fx * 0.4;
+    const sx = carX + upX * 0.6;
+    const sy = carY + upY * 0.6;
+    paint(C_TRI_WHITE, 0, -100);
+    setEffect('ghost', 58 + lift * 8);
+    polyStart();
+    toCamera(sx - fx - rx, sy - fy - ry, 0.03);
+    polyAdd(kx, ky, kz);
+    toCamera(sx - fx + rx, sy - fy + ry, 0.03);
+    polyAdd(kx, ky, kz);
+    toCamera(sx + fx + rx, sy + fy + ry, 0.03);
+    polyAdd(kx, ky, kz);
+    toCamera(sx + fx - rx, sy + fy - ry, 0.03);
+    polyAdd(kx, ky, kz);
+    polyDraw();
+    setEffect('ghost', 0);
+  }
+}
+
+// ================================================================== the world
+const wcx = []; // solid vertices in camera space and on the screen, cached per frame
+const wcy = [];
+const wcz = [];
+const wsx = [];
+const wsy = [];
+const wok = [];
+const wdone = [];
+const bhead = []; // depth buckets: linked lists of items to draw
+const bnext = [];
+const bcode = [];
+const seenF = []; // gather pass that last looked at each flat, line, solid and tree
+const seenL = [];
+const seenS = [];
+const seenT = [];
+const gFlat = []; // things that could be in view (rebuilt every few frames)
+const gLine = [];
+const gSolid = [];
+const gTree = [];
+let gatherNo = 0;
+let gatherAt = -99;
+let gatherYaw = 0;
+let gatherX = 0;
+let gatherY = 0;
+let truckDepth = 0;
+
+function worldRenderInit() {
+  wcx.length = 0;
+  wcy.length = 0;
+  wcz.length = 0;
+  wsx.length = 0;
+  wsy.length = 0;
+  wok.length = 0;
+  wdone.length = 0;
+  for (let i = 0; i < SV_X.length; i++) {
+    wcx.push(0);
+    wcy.push(0);
+    wcz.push(1);
+    wsx.push(0);
+    wsy.push(0);
+    wok.push(0);
+    wdone.push(-1);
+  }
+  bhead.length = 0;
+  for (let b = 0; b < BUCKETS; b++) bhead.push(0);
+  seenF.length = 0;
+  seenL.length = 0;
+  seenS.length = 0;
+  seenT.length = 0;
+  for (let i = 0; i < FL_CX.length; i++) seenF.push(-1);
+  for (let i = 0; i < LN_AX.length; i++) seenL.push(-1);
+  for (let i = 0; i < SO_CX.length; i++) seenS.push(-1);
+  for (let i = 0; i < TR_X.length; i++) seenT.push(-1);
+  gatherAt = -99;
+}
+
+/** Depth bucket for camera depth z. */
+function bucketOf(z) {
+  let b = Math.floor(z / BUCKET_M);
+  if (b < 0) b = 0;
+  if (b > BUCKETS - 1) b = BUCKETS - 1;
+  return b;
+}
+
+function queueItem(code, z) {
+  const b = bucketOf(z);
+  bcode.push(code);
+  bnext.push(bhead[b]);
+  bhead[b] = bcode.length;
+}
+
+/** In view? (centre x, y, z and radius r) Leaves the centre's camera depth in kz. */
+function inView(x, y, z, r, far) {
+  const dx = x - camX;
+  const dy = y - camY;
+  kz = dx * cfx + dy * cfy + (z - camZ) * cfz;
+  if (kz < 0 - r || kz > far + r) return false;
+  return Math.abs(dx * crx + dy * cry) < kz * 0.78 + r * 1.3;
+}
+
+/** Solid vertex v (0-based): camera space and screen, once per frame. */
+function wvert(v) {
+  if (wdone[v] !== frameNo) {
+    wdone[v] = frameNo;
+    toCamera(SV_X[v], SV_Y[v], SV_Z[v]);
+    wcx[v] = kx;
+    wcy[v] = ky;
+    wcz[v] = kz;
+    wok[v] = 0;
+    if (kz >= NEAR) {
+      const sx = (FOCAL * kx) / kz;
+      const sy = (FOCAL * ky) / kz;
+      wsx[v] = sx;
+      wsy[v] = sy;
+      if (Math.abs(sx) < CLIP_X && Math.abs(sy) < CLIP_Y) wok[v] = 1;
+    }
+  }
+}
+
+/** Ground patch f: corners straight to the screen when they are all on it, else clipped. */
+function drawFlat(f) {
+  nFlat++;
+  paint(FL_COS[f], FL_HUE[f], FL_BRIGHT[f]);
+  polyStart();
+  for (let k = FL_V0[f]; k < FL_V0[f] + FL_VN[f]; k++) {
+    toCamera(FV_X[k - 1], FV_Y[k - 1], 0.02);
+    polyAdd(kx, ky, kz);
+  }
+  polyDraw();
+}
+
+function drawSolid(s, depth) {
+  nSolid++;
+  let fade = 0;
+  if (depth > FADE_FROM) fade = ((depth - FADE_FROM) / (DRAW_FAR - FADE_FROM)) * 90;
+  setEffect('ghost', fade);
+  const f0 = SO_F0[s];
+  for (let f = f0; f < f0 + SO_FN[s]; f++) {
+    // faces that look at the camera
+    if (SF_NX[f - 1] * camX + SF_NY[f - 1] * camY + SF_NZ[f - 1] * camZ > SF_D[f - 1]) {
+      paint(SF_COS[f - 1], SF_HUE[f - 1], SF_BRIGHT[f - 1]);
+      const k0 = SF_V0[f - 1];
+      const end = k0 + SF_VN[f - 1];
+      let ok = 0;
+      for (let k = k0; k < end; k++) {
+        const v = SFV[k - 1] - 1;
+        wvert(v);
+        ok += wok[v];
+      }
+      if (ok === end - k0) {
+        const a = SFV[k0 - 1] - 1;
+        for (let k = k0 + 2; k < end; k++) {
+          const b = SFV[k - 2] - 1;
+          const c = SFV[k - 1] - 1;
+          tri(wsx[a], wsy[a], wsx[b], wsy[b], wsx[c], wsy[c]);
+        }
+      } else {
+        polyStart();
+        for (let k = k0; k < end; k++) {
+          const v = SFV[k - 1] - 1;
+          polyAdd(wcx[v], wcy[v], wcz[v]);
+        }
+        polyDraw();
+      }
+    }
+  }
+  setEffect('ghost', 0);
+}
+
+function drawTree(t, depth) {
+  toCamera(TR_X[t], TR_Y[t], 0);
+  if (kz > 2) {
+    nTree++;
+    let fade = 0;
+    if (depth > TREE_FAR - 30) fade = ((depth - TREE_FAR + 30) / 30) * 90;
+    setEffect('ghost', fade);
+    switchCostume(C_BIG);
+    goToXY((FOCAL * kx) / kz, (FOCAL * ky) / kz);
+    switchCostume(TR_COS[t]);
+    setSize((FOCAL * 100 * TR_S[t]) / (TREE_PXM * kz));
+    pointInDirection(90);
+    stamp();
+    drawCalls++;
+    setEffect('ghost', 0);
+  }
+}
+
+/** The distant hills: 4 pieces of a 360 degree strip, slid by the camera's heading. */
+function drawHills() {
+  clearEffects();
+  const hy = FOCAL * tand(camPitch);
+  for (let p = 0; p < 4; p++) {
+    let a = p * 90 - camYaw;
+    a = ((a % 360) + 540) % 360 - 180;
+    const x = a * DEG_PX;
+    if (x < 240 && x + HILLS_W > -240) {
+      switchCostume(C_BIG);
+      goToXY(x, hy);
+      switchCostume(C_HILLS + p);
+      setSize(100);
+      pointInDirection(90);
+      stamp();
+      drawCalls++;
+    }
+  }
+}
+
+/** Rebuild the lists of things that could be in view: the grid cells in a wedge a little wider
+ * than the view, and in them what is within its kind's distance (they stay good for a few frames). */
+function gatherView() {
+  gatherNo++;
+  gatherAt = frameNo;
+  gatherYaw = camYaw;
+  gatherX = camX;
+  gatherY = camY;
+  gFlat.length = 0;
+  gLine.length = 0;
+  gSolid.length = 0;
+  gTree.length = 0;
+  const far = FLAT_FAR + 20;
+  const sy = sind(camYaw);
+  const cy2 = cosd(camYaw);
+  const fx = camX + sy * far;
+  const fy = camY + cy2 * far;
+  const wx = cy2 * far;
+  const wy = 0 - sy * far;
+  const x0 = Math.min(camX, Math.min(fx - wx, fx + wx));
+  const x1 = Math.max(camX, Math.max(fx - wx, fx + wx));
+  const y0 = Math.min(camY, Math.min(fy - wy, fy + wy));
+  const y1 = Math.max(camY, Math.max(fy - wy, fy + wy));
+  const c0 = Math.max(0, Math.floor((x0 - RG_X0) / RG_CELL));
+  const c1 = Math.min(RG_N - 1, Math.floor((x1 - RG_X0) / RG_CELL));
+  const r0 = Math.max(0, Math.floor((y0 - RG_X0) / RG_CELL));
+  const r1 = Math.min(RG_N - 1, Math.floor((y1 - RG_X0) / RG_CELL));
+  const half = RG_CELL * 0.71 + 12;
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const mx = RG_X0 + (c + 0.5) * RG_CELL - camX;
+      const my = RG_X0 + (r + 0.5) * RG_CELL - camY;
+      const d = mx * sy + my * cy2;
+      if (d > 0 - half && d < far + half && Math.abs(mx * cy2 - my * sy) < d + half * 1.5) {
+        const cell = r * RG_N + c;
+        for (let j = RG_START[cell]; j < RG_START[cell + 1]; j++) {
+          const code = RG_ITEM[j - 1];
+          if (code < 20000) {
+            const i = code - 10001;
+            if (seenF[i] !== gatherNo) {
+              seenF[i] = gatherNo;
+              if ((FL_CX[i] - camX) * sy + (FL_CY[i] - camY) * cy2 < FLAT_FAR + 20 + FL_R[i]) gFlat.push(i);
+            }
+          } else if (code < 30000) {
+            const i = code - 20001;
+            if (seenL[i] !== gatherNo) {
+              seenL[i] = gatherNo;
+              const lx = (LN_AX[i] + LN_BX[i]) / 2 - camX;
+              const ly = (LN_AY[i] + LN_BY[i]) / 2 - camY;
+              if (lx * lx + ly * ly < (LINE_FAR + 20 + LN_R[i]) * (LINE_FAR + 20 + LN_R[i])) gLine.push(i);
+            }
+          } else if (code < 40000) {
+            const i = code - 30001;
+            if (seenS[i] !== gatherNo) {
+              seenS[i] = gatherNo;
+              const ox2 = SO_CX[i] - camX;
+              const oy2 = SO_CY[i] - camY;
+              if (ox2 * ox2 + oy2 * oy2 < (DRAW_FAR + 20 + SO_R[i]) * (DRAW_FAR + 20 + SO_R[i])) gSolid.push(i);
+            }
+          } else {
+            const i = code - 40001;
+            if (seenT[i] !== gatherNo) {
+              seenT[i] = gatherNo;
+              const ox2 = TR_X[i] - camX;
+              const oy2 = TR_Y[i] - camY;
+              if (ox2 * ox2 + oy2 * oy2 < (TREE_FAR + 20) * (TREE_FAR + 20)) gTree.push(i);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/** Everything in the world, far to near, with the truck in its place. */
+function drawWorld() {
+  nFlat = 0;
+  nSolid = 0;
+  nTree = 0;
+  nTri = 0;
+  nClip = 0;
+  // the lists of what could be in view go stale as the camera moves and turns
+  let turn = camYaw - gatherYaw;
+  turn = ((turn % 360) + 540) % 360 - 180;
+  if (frameNo - gatherAt >= GATHER_EVERY || Math.abs(turn) > 16 || Math.abs(camX - gatherX) + Math.abs(camY - gatherY) > 24) gatherView();
+  bcode.length = 0;
+  bnext.length = 0;
+  for (let b = 0; b < BUCKETS; b++) bhead[b] = 0;
+  // ground patches (the big ones are always checked), then the painted lines on them
+  for (let k = 0; k < BIG_FLATS.length; k++) {
+    const i = BIG_FLATS[k] - 1;
+    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], FLAT_FAR)) drawFlat(i);
+  }
+  for (let k = 0; k < gFlat.length; k++) {
+    const i = gFlat[k];
+    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], FLAT_FAR)) drawFlat(i);
+  }
+  setPenColor(rgb(242, 212, 74));
+  for (let k = 0; k < gLine.length; k++) {
+    const i = gLine[k];
+    if (inView((LN_AX[i] + LN_BX[i]) / 2, (LN_AY[i] + LN_BY[i]) / 2, 0, LN_R[i], LINE_FAR)) {
+      toCamera(LN_AX[i], LN_AY[i], 0.04);
+      const ax = kx;
+      const ay = ky;
+      const az = kz;
+      toCamera(LN_BX[i], LN_BY[i], 0.04);
+      line3(ax, ay, az, kx, ky, kz, LN_W[i]);
+    }
+  }
+  drawShadow();
+  // solids, trees and the truck by depth
+  for (let k = 0; k < gSolid.length; k++) {
+    const i = gSolid[k];
+    // ramps and hills go behind things standing on them
+    if (inView(SO_CX[i], SO_CY[i], SO_CZ[i], SO_R[i], DRAW_FAR)) queueItem(30001 + i, kz + SO_FLAT[i] * SO_R[i] * 0.8);
+  }
+  for (let k = 0; k < gTree.length; k++) {
+    const i = gTree[k];
+    if (inView(TR_X[i], TR_Y[i], 5, 6, TREE_FAR)) queueItem(40001 + i, kz);
+  }
+  toCamera(carX, carY, carZ + 0.5);
+  truckDepth = kz;
+  queueItem(1, kz);
+  for (let b = BUCKETS - 1; b >= 0; b--) {
+    let k = bhead[b];
+    while (k > 0) {
+      const code = bcode[k - 1];
+      if (code === 1) drawTruck();
+      else if (code < 40000) drawSolid(code - 30001, b * BUCKET_M);
+      else {
+        clearEffects();
+        drawTree(code - 40001, b * BUCKET_M);
+      }
+      k = bnext[k - 1];
+    }
+  }
+}
