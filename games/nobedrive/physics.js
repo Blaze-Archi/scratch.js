@@ -406,6 +406,14 @@ function setTimeScale(t) {
   setSubsteps(substeps);
 }
 
+/** Take away part of the car's horizontal speed (it hit something light): it keeps share k. */
+function dragCar(k) {
+  for (let i = 0; i < nodeCount + partCount; i++) {
+    qx[i] = px[i] - (px[i] - qx[i]) * k;
+    qy[i] = py[i] - (py[i] - qy[i]) * k;
+  }
+}
+
 /** Beam between nodes a and b (0-based). Add the suspension arms first, then call armsDone(). */
 function addBeam(a, b, yieldStrain, breakStrain) {
   const len = Math.sqrt((px[b] - px[a]) * (px[b] - px[a]) + (py[b] - py[a]) * (py[b] - py[a]) + (pz[b] - pz[a]) * (pz[b] - pz[a]));

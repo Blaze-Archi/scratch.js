@@ -53,8 +53,8 @@ physics obstacle-course game: 16 levels, 8 vehicles, seesaws, rope bridges, lift
 a rigid-body physics engine written in the same JavaScript dialect.
 
 And **[Nobe Drive](#nobe-drive--free-roam-3d-node-beam-driving)** (`dist/NobeDrive.sb3`) is a free-roam
-version with a true 3D node-beam truck, a separate triangle mesh drawn with stamps, a 1 km map, a
-touch joystick, an orbit camera, slow motion and a beam view.
+version with a true 3D node-beam truck, a separate triangle mesh drawn with stamps, two maps (a grid-lined
+test ground and a city), a touch joystick, an orbit camera, slow motion and a beam view.
 
 ## Quick start
 
@@ -565,21 +565,22 @@ node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-
 
 ## Nobe Drive — free-roam 3D node-beam driving
 
-`dist/NobeDrive.sb3` (about 7,550 blocks), source in `games/nobedrive/` (`nobedrive.js`, `physics.js`,
-`render.js` and the tools that build the truck, the map and the costumes).
+`dist/NobeDrive.sb3` (about 8,550 blocks), source in `games/nobedrive/` (`nobedrive.js`, `physics.js`,
+`render.js` and the tools that build the truck, the maps, the costumes and the thumbnail).
 
 <p align="center">
-  <img src="docs/nobedrive-title.png" width="400" alt="Nobe Drive title screen">
-  <img src="docs/nobedrive-jump.png" width="400" alt="The pickup in the air off a launch ramp">
-  <img src="docs/nobedrive-street.png" width="400" alt="Driving down main street">
-  <img src="docs/nobedrive-offroad.png" width="400" alt="The off-road yard">
+  <img src="docs/nobedrive-menu.png" width="400" alt="The map menu: GRIDMAP or CITY">
+  <img src="docs/nobedrive-avenue.png" width="400" alt="Main Avenue: shops and flats with windows, street trees and lamps">
+  <img src="docs/nobedrive-downtown.png" width="400" alt="Downtown: glass towers round the roundabout">
+  <img src="docs/nobedrive-suburbs.png" width="400" alt="The suburbs, from the orbit camera in photo mode">
+  <img src="docs/nobedrive-park.png" width="400" alt="The city park with its pond">
+  <img src="docs/nobedrive-site.png" width="400" alt="The industrial yard: sheds and stacked containers">
+  <img src="docs/nobedrive-grid.png" width="400" alt="The Gridmap test ground">
+  <img src="docs/nobedrive-tacho.png" width="400" alt="The tachometer with seven-segment speed and gear, and the damage arc">
   <img src="docs/nobedrive-crash.png" width="400" alt="After a crash into the test block: folded hood, open tailgate, bumper on the ground">
   <img src="docs/nobedrive-beams.png" width="400" alt="Beam view after the crash: bent beams in red">
-  <img src="docs/nobedrive-gate.png" width="400" alt="The tailgate dropped open">
-  <img src="docs/nobedrive-orbit.png" width="400" alt="The orbit camera looking down on the truck">
-  <img src="docs/nobedrive-front.png" width="400" alt="The truck from the front: headlamps and the orange strip">
   <img src="docs/nobedrive-touch.png" width="400" alt="Touch joystick and buttons">
-  <img src="docs/nobedrive-map.png" width="400" alt="The full map">
+  <img src="docs/nobedrive-thumbnail.png" width="400" alt="The project thumbnail">
 </p>
 
 A free-roam game with the Nobe pickup. Unlike Nobe, whose node-beam body is a 2D side view extruded into 3D,
@@ -588,15 +589,20 @@ rides on it.
 
 ### Playing
 
+The game opens on a **map menu**: click a map, tap it, or press 1 or 2. The city waits behind the menu while
+the camera circles the truck.
+
 | Keyboard | |
 | --- | --- |
 | Arrows or WASD | drive, brake / reverse, steer |
 | Space | handbrake |
 | H | horn |
 | R | reset the truck where it stands |
-| T or 1 | back to the garage; **2–5** jump to the stunt park, off-road yard, crash-test runway, main street |
+| 1–6 | jump to a place on the map (T: back to the first) |
+| N | back to the map menu |
 | C | camera (low chase, high chase, far) |
 | O | orbit camera: drag with the mouse to swing round the truck and look from higher or lower |
+| V | photo mode: hide the HUD |
 | L | slow motion (a quarter speed) |
 | B | beam view: beams over the truck, beams only, off |
 | G | drop or shut the tailgate |
@@ -606,15 +612,40 @@ rides on it.
 
 On a touch screen you drive with a **joystick**: put your finger down anywhere on the lower part of the
 screen and the stick centres under it. Push up to drive, down to brake and then reverse, sideways to
-steer, all by how far you push. ORBIT, MAP, CAM and RESET are along the top, SLOW, BEAMS and GATE under
-them. With **ORBIT** on, a drag
-anywhere but on the stick (bottom left) swings the camera round the truck and up or down. Scratch only
-reports one finger, so you look around and drive one at a time.
+steer, all by how far you push. ORBIT, MAP, CAM and RESET are along the top, MAPS (the map menu), SLOW,
+BEAMS and GATE under them. With **ORBIT** on, a drag anywhere but on the stick (bottom left) swings the
+camera round the truck and up or down. Scratch only reports one finger, so you look around and drive one
+at a time.
 
-The map is 1 km across. It has a town grid with a main street, a stunt park with kickers and launch ramps,
-an off-road yard with hills and rocks, and a crash-test runway ending in a wall, all inside a ring road.
-The gearbox is a 6-speed automatic. Steering gets slower with speed, and damage builds from bent and
-snapped beams.
+The dashboard is Nobe's **tachometer**: a needle over 0–7000 RPM with the red zone from the redline, and
+the gear and speed in seven-segment digits. **Damage** is an arc beside it that fills from green through
+yellow to red, with the percentage next to it. The gearbox is a 6-speed automatic. Steering gets slower
+with speed, and damage builds from bent and snapped beams.
+
+### The maps
+
+Both maps are 940 m squares with a low wall round the edge. Number keys jump to the places named here.
+
+* **GRIDMAP**, a test ground on concrete marked with a 10 m grid (bold lines every 50 m):
+  * the **jump park** has kickers, a launch ramp, a table-top, a mega ramp with a gap and a landing
+    slope, a platform, quarter pipes, a spine, steps and speed bumps;
+  * at **crash test**, a runway ends in a concrete block, with parked cars, barriers and a pole to hit;
+  * the **off-road** yard has hills, moguls and a rock garden;
+  * **handling** has a skid pad, a slalom, a banked turn and a washboard;
+  * the **drag strip** has a start line and a marker every 100 m;
+  * signboards name each area.
+* **CITY**, a 10 × 10 grid of blocks inside a ring road, with avenues (double yellow lines) and side streets:
+  * **downtown** has glass towers around a roundabout with a monument;
+  * **midtown** has shops and flats with window grids, shop windows and awnings, and a plaza with a
+    fountain, palms and the town hall;
+  * the **suburbs** have houses with gable roofs, lawns and trees;
+  * there is a **park** with a pond, paths and a hill, a **stadium** whose stands you can drive up and fly
+    off, a mall and car park, a filling station, an **industrial** yard with sheds and stacked
+    containers, and a **construction site** with a crane, dirt mounds and ramps;
+  * parked cars line the avenues;
+  * street lamps, traffic lights, street trees, bins, hydrants, signs, cones and barriers fill the
+    streets. Hit a lamp post, sign or cone and it falls over (and takes a little of your speed); it
+    stands up again once it is far behind you.
 
 ### The physics (`games/nobedrive/physics.js`)
 
@@ -643,8 +674,9 @@ snapped beams.
   Parts are solved once a frame against the body (the body does not feel them: they are light), and
   ride on the rigid body while nothing is loose.
 * **Slow motion** shortens the time step (velocities are kept, as when the substep count changes).
-* **The world** is made of convex solids (boxes, ramps, tables, walls) and flats. The physics only tests
-  the solids found through a 32 m grid near the truck.
+* **The world** is made of convex solids (boxes, houses, cars, ramps, tables, walls) and flats. The
+  physics only tests the solids found through a 32 m grid near the truck. Props that fall over are found
+  through a second grid and are not solid: hitting one only drags the truck back a little.
 
 ### The rendering (`games/nobedrive/render.js`)
 
@@ -664,25 +696,50 @@ snapped beams.
   after the last of them that faces the camera, so faces drawn later hide it where they should.
 * **Culling.** Back faces are culled from their screen winding, and polygons that cross the screen edge or
   the near plane are clipped.
-* **The world.** The sky, horizon and hills are backdrops and a panorama (the orbit camera, whose pitch is
-  free, stamps one tall sky-and-grass costume instead). Things in view are gathered from a grid every few
-  frames and drawn far to near; a solid right next to the truck is put in front of it or behind it by its
-  faces' planes. Ground patches always go in the same order, and the truck's shadow is solid, in a darker
-  shade of the ground under it.
-* **Adaptive quality.** Below 17 FPS the draw distances and detail drop; above 26 FPS they come back.
+* **The world.** The sky, horizon and hills are backdrops (one set per map) and a panorama. The orbit
+  camera's pitch is free, so it stamps a sky costume and a ground costume instead.
+  * Things in view are gathered from a 64 m grid every few frames, then drawn far to near. Each map has
+    its own section of the grid in the same lists.
+  * Buildings sort by their far end, so a car parked in front of a long building is drawn after it.
+  * A solid right next to the truck is put in front of it or behind it by its faces' planes.
+  * Ground patches always go in the same order. The truck's shadow is solid, in a darker shade of the
+    ground under it.
+* **Windows and doors** are pen lines drawn on a building's face right after the face itself. They only
+  go on faces that look out into the street.
+  * Towers get full-height window columns: a vertical line keeps its width right in perspective.
+  * Flats and shops get columns cut into windows by lines in the wall's own lit colour, but only up close.
+  * Round pen ends are squared off the same way.
+  * Houses get windows and a door, sheds get roller doors, and container stacks get their seams.
+* **Props** (trees, lamps, traffic lights, signs, cones ...) are billboard costumes with the base at the
+  rotation centre, each with its own draw distance; one that has been knocked over is turned on its side.
+* **The Gridmap's grid** is pen lines clipped to the view (Liang–Barsky in camera space) and cut into
+  pieces whose depth at most doubles, so each piece's pen width is about right.
+* **Adaptive quality.** Below 17 FPS the draw distances and detail drop; above 26 FPS they come back. The
+  city's draw distances are a little shorter than the Gridmap's.
 
 ### Performance
 
-* The whole game is about 45k blocks per frame while driving.
-* In the Scratch editor it holds about 29 FPS (near the 30 FPS cap) at normal speed. With the CPU
-  throttled 4× (a slow Chromebook), adaptive quality keeps it at about 8–10 FPS.
-* It is heavier than Nobe's extruded 3D view, which ran about 11 FPS at 4×. Rigid mode is what keeps the
-  3D beam network affordable.
+Block counts per frame below are every block executed (reporters included), counted in the official VM
+while driving.
+
+| Where | Full quality | Quality 1 | Quality 0 |
+| --- | --- | --- | --- |
+| Gridmap | 56–80k | | |
+| City, suburbs, park, stadium, industry | 90–130k | | |
+| City, downtown and midtown avenues | 140–165k | 100–120k | 70–95k |
+| The old single map's main street (for comparison) | 83k | | |
+
+In the Scratch editor in the cloud container these were measured on (software graphics), the Gridmap holds
+about 27 FPS at full quality. Downtown runs at about 14–18 FPS on quality 1 or 0, the same as the old
+map's main street measured there at the same time. A machine with a real GPU does better. The game drops
+quality by itself on slow machines.
 
 ### Rebuild and test
 
 ```bash
 npm run build:nobedrive                                     # costumes + data, then dist/NobeDrive.sb3
+node games/nobedrive/tools/world.mjs out                    # map stats, and out-1.svg / out-2.svg top-down maps
+node games/nobedrive/tools/thumbnail.mjs shot.png games/nobedrive/thumbnail.png  # title over a photo-mode screenshot
 node games/nobedrive/tools/t-drive.mjs                      # physics scenarios in Node (accel, brake, turn, lane, wall, jump)
 node games/nobedrive/tools/t-settle.mjs                     # the truck settling on its springs
 node games/nobedrive/tools/truck-build.mjs                  # visual mesh pins

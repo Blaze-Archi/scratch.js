@@ -3,8 +3,9 @@
 //
 // The truck is the Nobe pickup: a node-beam mesh in 3D (physics.js) that drives on sprung wheels,
 // bends and dents in crashes, and a separate triangle mesh pinned to it (render.js) that is drawn
-// with costume stamps. The map is a 1 km square: ring road, main street, stunt park, off-road hills
-// and a crash-test wall.
+// with costume stamps. Two maps, each a 940 m square: the GRIDMAP test ground (jumps, a crash
+// runway, off-road hills, a drag strip, a skid pad) and the CITY (streets, towers, houses, a park, a
+// stadium, a construction site, parked cars and street furniture that falls over when you hit it).
 //
 // Build:  node games/nobedrive/tools/gen-assets.mjs && node bin/scratchjs.js games/nobedrive/nobedrive.js -o dist/NobeDrive.sb3
 import {
@@ -15,14 +16,18 @@ import {
   TQ_CX, TQ_CY, TQ_CZ, TQ_MAT, TQ_DYN, TV_DYN, TG_START, TO_COUNT, TO_P0, TO_PN, TOP, TO_F0, TO_FN, TOF, TO_DETAIL, TO_W, TO_RGB,
   PN_COUNT, PN_X, PN_Y, PN_Z, PL_COUNT, PL_A, PL_B, PL_KIND, PL_LEN,
   TM_COS, TM_HUE, TM_BRIGHT, TM_SHADE,
+  MAP_FL0, MAP_FL1, MAP_BF0, MAP_BF1, MAP_RG0, MAP_PG0, MAP_SP0, MAP_SPN, MAP_GCOS, MAP_GHUE, MAP_GBRIGHT, MAP_GRGB, BD_NAMES,
   BIG_FLATS, FL_COUNT, FL_V0, FL_VN, FV_X, FV_Y, FL_CX, FL_CY, FL_R, FL_COS, FL_HUE, FL_BRIGHT,
-  LN_AX, LN_AY, LN_BX, LN_BY, LN_W, LN_R,
+  LN_AX, LN_AY, LN_BX, LN_BY, LN_W, LN_R, LN_RGB, LN_DET,
   SO_COUNT, SO_V0, SO_VN, SV_X, SV_Y, SV_Z, SO_F0, SO_FN, SF_V0, SF_VN, SFV, SF_NX, SF_NY, SF_NZ, SF_D, SF_COS, SF_HUE, SF_BRIGHT,
-  SO_CX, SO_CY, SO_CZ, SO_R, SO_FLAT, TR_X, TR_Y, TR_COS, TR_S, TREE_PXM,
-  RG_X0, RG_CELL, RG_N, RG_START, RG_ITEM, RG_REACH, PG_X0, PG_N, PG_START, PG_ITEM,
-  SPAWN_X, SPAWN_Y, SPAWN_HEADING, SPOT_X, SPOT_Y, SPOT_H, MAP_LIMIT,
-  C_BIG, C_TRI_WHITE, FONT_R, TRI_STEP, TRI_COUNT, C_TRIS, TRIS_STEP, TRIS_COUNT, TM_RGB, FL_RGB, SF_RGB, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
-  C_PANEL, C_JOY_BASE, C_JOY_KNOB, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_BTN_ORBIT, C_BTN_ORBIT_ON, C_BTN_SLOW, C_BTN_SLOW_ON, C_BTN_BEAM, C_BTN_BEAM_ON, C_BTN_GATE, C_BTN_GATE_ON, C_SKY_ORBIT, C_GRASS_ORBIT, C_MINIMAP, C_BIGMAP, C_TITLE, C_HELP,
+  SF_D0, SF_DN, SF_DNF, DL_AX, DL_AY, DL_AZ, DL_BX, DL_BY, DL_BZ, DL_W, DL_RGB,
+  SO_CX, SO_CY, SO_CZ, SO_R, SO_FLAT, SO_K1X, SO_K1Y, SO_K2X, SO_K2Y,
+  PR_X, PR_Y, PR_COS, PR_S, PR_HIT, PR_FAR, PR_DRAG, PR_H, PROP_PXM,
+  RG_X0, RG_CELL, RG_N, RG_START, RG_ITEM, PG_X0, PG_N, PG_START, PG_ITEM, PP_START, PP_ITEM,
+  SPOT_X, SPOT_Y, SPOT_H, SPOT_NAME, MAP_LIMIT,
+  C_BIG, C_TRI_WHITE, FONT_R, FONT_PCT, TRI_STEP, TRI_COUNT, C_TRIS, TRIS_STEP, TRIS_COUNT, TM_RGB, FL_RGB, SF_RGB, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
+  C_TACHO, C_SEG, C_SEG_R, SEG_ADV, TACHO_R, DMG_R, DMG_SPAN, DMG_SEGS, DMG_RGB, C_JOY_BASE, C_JOY_KNOB, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_BTN_ORBIT, C_BTN_ORBIT_ON, C_BTN_SLOW, C_BTN_SLOW_ON, C_BTN_BEAM, C_BTN_BEAM_ON, C_BTN_GATE, C_BTN_GATE_ON, C_BTN_MENU,
+  C_SKY_ORBIT, C_GROUND_ORBIT_1, C_MINIMAP_1, C_BIGMAP_1, C_MENU, C_MENU_SEL, C_HELP, CARD_DX, CARD_Y, CARD_W, CARD_H,
   MAP_PX, MAP_BIG, SUN_X, SUN_Y, SUN_Z,
 } from './gen/data.js';
 import { NOBE_COSTUMES, NOBE_BACKDROPS } from './gen/costumes.js';
@@ -49,12 +54,12 @@ const SLOW_MO = 0.25; // slow motion: time runs at a quarter
 const ORBIT_DIST = 9; // orbit camera: distance (m) and pitch range (degrees down)
 const ORBIT_PITCH_MIN = 2;
 const ORBIT_PITCH_MAX = 40;
+const AUTO_QUALITY = true; // lower the quality when frames run slow (off for screenshot builds)
 
 // camera modes: chase, high chase, far (distance, height above the truck, pitch = the backdrop's)
 const CAM_DIST = [7.4, 9.6, 15];
 const CAM_HEIGHT = [1.45, 3.1, 6.6];
 const CAM_PITCH = [5, 12, 24];
-const CAM_BACKDROP = ['sky_low', 'sky_chase', 'sky_high'];
 
 // ------------------------------------------------------------------ sound state (read by the sound sprites)
 // loop voices: 0-2 engine layers (idle, low, mid), 3 tyre skid, 4 body scrape, 5 horn
@@ -111,9 +116,16 @@ stage({ backdrops: NOBE_BACKDROPS }, () => {
 
 sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   // game state
-  let started = false;
+  let started = false; // false: the map menu is up
+  let map = 2; // the map loaded: 1 GRIDMAP, 2 CITY
+  let menuSel = 2; // the card the menu highlights
+  let spotName = ''; // the place just jumped to, shown for a moment
+  let spotTimer = 0;
+  let ppBase = 0; // the map's first cell in PP_START
+  const fallen = []; // props knocked over (0-based), stood up again once far behind
   let paused = false;
   let showMap = false;
+  let hudOn = true; // V: photo mode hides the HUD
   let camMode = 0;
   let camYawS = 0; // smoothed camera heading
   let camOrbit = 0; // Q/E
@@ -162,8 +174,8 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
 
   // ---------------------------------------------------------------- setup
 
-  /** Copy the map's solids into the physics (planes, bounding spheres, grid). */
-  function setupWorldPhysics() {
+  /** Copy the solids into the physics (planes, bounding spheres) and map m's grid. */
+  function setupWorldPhysics(m) {
     plx.length = 0;
     ply.length = 0;
     plz.length = 0;
@@ -196,9 +208,42 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     gridW = PG_N;
     gridH = PG_N;
     cellStart.length = 0;
-    for (let i = 0; i < PG_START.length; i++) cellStart.push(PG_START[i]);
+    const g0 = MAP_PG0[m - 1];
+    for (let i = 0; i <= PG_N * PG_N; i++) cellStart.push(PG_START[g0 + i]);
     cellSolid.length = 0;
     for (let i = 0; i < PG_ITEM.length; i++) cellSolid.push(PG_ITEM[i]);
+    ppBase = (m - 1) * (PG_N * PG_N + 1);
+  }
+
+  /** Load map m: physics, renderer, a fresh truck at its first place. */
+  function loadMap(m) {
+    map = m;
+    setupWorldPhysics(m);
+    worldRenderInit(m);
+    fallen.length = 0;
+    goSpot(0);
+    for (let i = 0; i < 30; i++) stepPhysics();
+    afterPhysics();
+    cz0 = carZ + CAM_HEIGHT[camMode];
+    spotTimer = 0;
+    if (!orbitOn) switchBackdrop(BD_NAMES[(map - 1) * 3 + camMode]);
+  }
+
+  /** Map chosen on the menu: load it (unless it is the one already here) and drive. */
+  function chooseMap(m) {
+    if (m !== map) loadMap(m);
+    started = true;
+    showMap = false;
+    spotName = SPOT_NAME[MAP_SP0[map - 1]];
+    spotTimer = 60;
+    mech('start', 55);
+  }
+
+  /** Back to the map menu (the truck stays where it is). */
+  function openMenu() {
+    started = false;
+    paused = false;
+    menuSel = map;
   }
 
   /** A fresh truck at (x, y) facing `head` degrees (clockwise from north), dropped from `lift`. */
@@ -264,12 +309,17 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     if (mouseDown()) {
       const mx = mouseX();
       const my = mouseY();
-      if (!touchMode && !orbitOn) {
+      if (!touchMode && !orbitOn && started) {
         touchMode = true;
         grab = 4; // the first touch only shows the controls
       }
       if (grab === 0) {
-        if (!touchMode) {
+        if (!started) {
+          // the map menu: a click or a tap on a card
+          grab = 4;
+          press(mx, my);
+          if (started) touchMode = true; // picked by pointer: show the touch controls (a key hides them)
+        } else if (!touchMode) {
           // a mouse with the orbit camera on: every drag looks around
           grab = 5;
         } else if (my >= JOY_TOP) {
@@ -331,18 +381,32 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     steerIn = steer;
   }
 
-  /** Touch buttons (top right): RESET, CAM, MAP, HORN. */
+  /** Which map card is at (mx, my) on the menu (0: none)? */
+  function cardAt(mx, my) {
+    if (Math.abs(my - CARD_Y) < CARD_H / 2 + 4) {
+      if (Math.abs(mx + CARD_DX) < CARD_W / 2 + 4) return 1;
+      if (Math.abs(mx - CARD_DX) < CARD_W / 2 + 4) return 2;
+    }
+    return 0;
+  }
+
+  /** A tap or click: a map card on the menu; else the touch buttons (top right): ORBIT, MAP, CAM,
+   * RESET, and below them MAPS, SLOW, BEAMS, GATE. */
   function press(mx, my) {
-    if (my > 146 && mx > -4) {
+    if (!started) {
+      const c = cardAt(mx, my);
+      if (c > 0) chooseMap(c);
+    } else if (my > 146 && mx > -4) {
       if (mx > 178) resetHere();
       else if (mx > 116) nextCamera();
       else if (mx > 54) showMap = !showMap;
       else toggleOrbit();
-    } else if (my > 112 && mx > 56) {
+    } else if (my > 112 && mx > -4) {
       if (mx > 178) toggleGate();
       else if (mx > 116) toggleBeams();
-      else toggleSlow();
-    } else if (!started) start();
+      else if (mx > 54) toggleSlow();
+      else openMenu();
+    }
   }
 
   function toggleSlow() {
@@ -366,18 +430,13 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     if (orbitOn) {
       orbYaw = camOrbit;
       orbPitch = CAM_PITCH[camMode] + 4;
-    } else switchBackdrop(CAM_BACKDROP[camMode]);
+    } else switchBackdrop(BD_NAMES[(map - 1) * 3 + camMode]);
   }
 
   function nextCamera() {
     if (orbitOn) toggleOrbit();
     camMode = (camMode + 1) % 3;
-    switchBackdrop(CAM_BACKDROP[camMode]);
-  }
-
-  function start() {
-    started = true;
-    mech('start', 55);
+    switchBackdrop(BD_NAMES[(map - 1) * 3 + camMode]);
   }
 
   // ---------------------------------------------------------------- driving
@@ -474,13 +533,63 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       impactCool = 6;
     }
     if (snapped > 0) sfx('glass', 45);
+    hitProps();
     // fell through the world? (should not happen) put it back
     if (carZ < -20) resetHere();
+  }
+
+  /** Props the truck runs into fall over (lamps, signs, cones ...) and take a little of its speed.
+   * They stand up again once they are far behind. */
+  function hitProps() {
+    const c = Math.floor((carX - PG_X0) / 32);
+    const r = Math.floor((carY - PG_X0) / 32);
+    if (c >= 0 && r >= 0 && c < PG_N && r < PG_N && carZ < 3.5) {
+      const cell = ppBase + r * PG_N + c;
+      for (let j = PP_START[cell]; j < PP_START[cell + 1]; j++) {
+        const i = PP_ITEM[j] - 1;
+        if (pDown[i] === 0) {
+          const dx = PR_X[i] - carX;
+          const dy = PR_Y[i] - carY;
+          const rr = PR_HIT[i] * PR_S[i];
+          if (Math.abs(dx * fwdX + dy * fwdY) < 2.75 + rr && Math.abs(dx * rgtX + dy * rgtY) < 1.05 + rr) {
+            pDown[i] = 1;
+            const v = Math.sqrt(carVX * carVX + carVY * carVY) + 0.01;
+            pFallX[i] = carVX / v;
+            pFallY[i] = carVY / v;
+            fallen.push(i);
+            dragCar(PR_DRAG[i]);
+            if (PR_DRAG[i] < 0.95) sfx('crunch', Math.min(80, 30 + v * 3));
+            else mech('clunk', Math.min(70, 25 + v * 3));
+          }
+        }
+      }
+    }
+    if (frameNo % 30 === 0 && fallen.length > 0) {
+      for (let k = fallen.length - 1; k >= 0; k--) {
+        const i = fallen[k];
+        const dx = PR_X[i] - carX;
+        const dy = PR_Y[i] - carY;
+        if (dx * dx + dy * dy > 170 * 170) {
+          pDown[i] = 0;
+          fallen.splice(k, 1);
+        }
+      }
+    }
   }
 
   // ---------------------------------------------------------------- camera
 
   function updateCamera() {
+    if (!started) {
+      // the map menu: the camera circles the truck slowly
+      camYawS += 0.4;
+      const c = cosd(16) * 11;
+      cx0 = carX - sind(camYawS) * c;
+      cy0 = carY - cosd(camYawS) * c;
+      cz0 = carZ + 0.6 + sind(16) * 11;
+      setCamera(cx0, cy0, cz0, camYawS, 16);
+      return;
+    }
     if (orbitOn) {
       // orbit: the angle stays with the truck (it swings round corners with it), the pitch is free
       let d = heading + orbYaw - camYawS;
@@ -518,6 +627,54 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     drawCalls++;
   }
 
+  /** The tachometer at (gx, gy): needle, gear, speed; the damage arc and percentage beside it. */
+  function drawTacho(gx, gy) {
+    stampAt(C_TACHO, gx, gy);
+    // gear above the middle, speed below it, in seven-segment digits
+    switchCostume(C_BIG);
+    goToXY(gx - SEG_ADV * 0.34, gy + 15);
+    if (gear < 0) switchCostume(C_SEG_R);
+    else switchCostume(C_SEG + gear);
+    setSize(68);
+    stamp();
+    drawCalls++;
+    const digits = String(Math.round(speedKmh));
+    for (let i = 0; i < digits.length; i++) stampAt(C_SEG + Number(digits[i]), gx - (digits.length * SEG_ADV) / 2 + i * SEG_ADV, gy - 17);
+    // needle: 0 at the bottom left, 7000 RPM at the bottom right
+    const a = -225 + Math.min(1, rpm / 7000) * 270;
+    switchCostume(C_BIG);
+    setPenColor(0xff5a3a);
+    setPenSize(2.8);
+    goToXY(gx, gy);
+    penDown();
+    goToXY(gx + cosd(a) * (TACHO_R - 8), gy - sind(a) * (TACHO_R - 8));
+    penUp();
+    setPenColor(0xd8dde2);
+    setPenSize(7);
+    goToXY(gx, gy);
+    penDown();
+    penUp();
+    // damage: an arc up the right side, green to red, one piece per tenth
+    const fill = (damage / 100) * DMG_SEGS;
+    const step = (2 * DMG_SPAN) / DMG_SEGS;
+    setPenSize(6.5);
+    for (let k = 0; k < DMG_SEGS && k < fill; k++) {
+      const a0 = 0 - DMG_SPAN + k * step;
+      const a1 = a0 + step * Math.min(1, fill - k);
+      setPenColor(DMG_RGB[k]);
+      goToXY(gx + cosd(a0) * DMG_R, gy + sind(a0) * DMG_R);
+      penDown();
+      goToXY(gx + cosd(a1) * DMG_R, gy + sind(a1) * DMG_R);
+      penUp();
+    }
+    const dm = `${damage}%`;
+    for (let i = 0; i < dm.length; i++) {
+      let k = FONT_PCT;
+      if (i < dm.length - 1) k = Number(dm[i]);
+      stampAt(C_GLYPH + k, gx + DMG_R + 12 + i * 12, gy);
+    }
+  }
+
   function drawText(s, x, y) {
     for (let i = 0; i < s.length; i++) {
       const ch = s[i];
@@ -533,22 +690,21 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
 
   function drawHud() {
     clearEffects();
-    // speed and gear
-    let px0 = -236;
-    let py0 = -122;
-    if (touchMode) py0 = 118;
-    stampAt(C_PANEL, px0, py0);
-    const digits = String(Math.round(speedKmh));
-    for (let i = 0; i < digits.length; i++) stampAt(C_DIGIT + Number(digits[i]), px0 + 8 + (i + 3 - digits.length) * 22, py0 + 36);
-    if (gear < 0) stampAt(C_GLYPH + FONT_R, px0 + 112, py0 + 31);
-    else stampAt(C_GLYPH + gear, px0 + 112, py0 + 31);
-    const dm = String(damage);
-    for (let i = 0; i < dm.length; i++) stampAt(C_GLYPH + Number(dm[i]), px0 + 58 + i * 12, py0 + 16);
+    if (!started) {
+      // the map menu: the card under the pointer (or the one loaded) lights up
+      stampAt(C_MENU, 0, 0);
+      const c = cardAt(mouseX(), mouseY());
+      if (c > 0 && !touchMode) menuSel = c;
+      if (menuSel === 1) stampAt(C_MENU_SEL, 0 - CARD_DX, CARD_Y);
+      else stampAt(C_MENU_SEL, CARD_DX, CARD_Y);
+      return;
+    }
+    drawTacho(-176, 112);
     // minimap: the truck as a dot
     if (!showMap) {
       const mx = 168;
       const my = touchMode ? 50 : 112;
-      stampAt(C_MINIMAP, mx, my);
+      stampAt(C_MINIMAP_1 + map - 1, mx, my);
       setPenColor(rgb(255, 60, 40));
       setPenSize(5);
       switchCostume(C_BIG);
@@ -556,7 +712,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       penDown();
       penUp();
     } else {
-      stampAt(C_BIGMAP, 0, 0);
+      stampAt(C_BIGMAP_1 + map - 1, 0, 0);
       setPenColor(rgb(255, 60, 40));
       setPenSize(8);
       switchCostume(C_BIG);
@@ -579,12 +735,16 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       else stampAt(C_BTN_BEAM, 148, 128);
       if (gateOpen) stampAt(C_BTN_GATE_ON, 208, 128);
       else stampAt(C_BTN_GATE, 208, 128);
+      stampAt(C_BTN_MENU, 28, 128);
     }
     if (!touchMode) {
-      if (orbitOn) drawText('ORBIT CAM - DRAG TO LOOK', -232, 170);
-      if (timeScale < 1) drawText('SLOW MOTION', -232, 152);
+      if (orbitOn) drawText('ORBIT CAM - DRAG TO LOOK', -144, -150);
+      if (timeScale < 1) drawText('SLOW MOTION', -66, -170);
     }
-    if (!started) stampAt(C_TITLE, 0, 30);
+    if (spotTimer > 0) {
+      spotTimer--;
+      drawText(spotName, 0 - spotName.length * 6, 60);
+    }
     if (paused) stampAt(C_HELP, 0, 0);
   }
 
@@ -653,7 +813,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       fps = fpsFrames / (timer() - fpsTimer);
       fpsTimer = timer();
       fpsFrames = 0;
-      if (started && !paused) {
+      if (started && !paused && AUTO_QUALITY) {
         if (fps < 17) {
           slowSecs++;
           fastSecs = 0;
@@ -684,16 +844,15 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       // sky and grass for any pitch (they cover the backdrop)
       clearEffects();
       stampAt(C_SKY_ORBIT, 0, FOCAL * tand(camPitch));
-      stampAt(C_GRASS_ORBIT, 0, FOCAL * tand(camPitch));
+      stampAt(C_GROUND_ORBIT_1 + map - 1, 0, FOCAL * tand(camPitch));
     }
     if (dbg % 2 < 1) drawHills();
     if (dbg % 4 < 2) drawWorld();
-    if (dbg % 8 < 4) drawHud();
+    if (dbg % 8 < 4 && (hudOn || !started || paused)) drawHud();
   }
 
   function tick() {
     readInput();
-    if (!started && (keyPressed('any') || (mouseDown() && grab === 4))) start();
     if (!paused && dbg % 32 < 16) {
       if (started) drivetrain();
       else {
@@ -713,30 +872,58 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     measureFps();
   }
 
-  whenKeyPressed('r', () => resetHere());
-  /** Jump to place n (0 = the garage) with a fresh truck. */
+  whenKeyPressed('r', () => {
+    if (started) resetHere();
+  });
+  /** Jump to place n of this map (0 = where it starts) with a fresh truck. */
   function goSpot(n) {
-    spawnTruck(SPOT_X[n], SPOT_Y[n], SPOT_H[n], 0.6);
-    cx0 = carX - sind(heading) * CAM_DIST[camMode];
-    cy0 = carY - cosd(heading) * CAM_DIST[camMode];
-    camYawS = heading;
-    mech('start', 55);
+    if (n < MAP_SPN[map - 1]) {
+      const k = MAP_SP0[map - 1] + n;
+      spawnTruck(SPOT_X[k], SPOT_Y[k], SPOT_H[k], 0.6);
+      cx0 = carX - sind(heading) * CAM_DIST[camMode];
+      cy0 = carY - cosd(heading) * CAM_DIST[camMode];
+      camYawS = heading;
+      spotName = SPOT_NAME[k];
+      spotTimer = 60;
+    }
   }
 
-  whenKeyPressed('t', () => goSpot(0));
-  whenKeyPressed('1', () => goSpot(0));
-  whenKeyPressed('2', () => goSpot(1));
-  whenKeyPressed('3', () => goSpot(2));
-  whenKeyPressed('4', () => goSpot(3));
-  whenKeyPressed('5', () => goSpot(4));
+  /** Number key n: on the menu, map n; driving, place n. */
+  function numberKey(n) {
+    if (!started) {
+      if (n <= 2) chooseMap(n);
+    } else if (n <= MAP_SPN[map - 1]) {
+      goSpot(n - 1);
+      mech('start', 55);
+    }
+  }
+
+  whenKeyPressed('t', () => {
+    if (started) {
+      goSpot(0);
+      mech('start', 55);
+    }
+  });
+  whenKeyPressed('1', () => numberKey(1));
+  whenKeyPressed('2', () => numberKey(2));
+  whenKeyPressed('3', () => numberKey(3));
+  whenKeyPressed('4', () => numberKey(4));
+  whenKeyPressed('5', () => numberKey(5));
+  whenKeyPressed('6', () => numberKey(6));
+  whenKeyPressed('n', () => {
+    if (started) openMenu();
+  });
   whenKeyPressed('c', () => nextCamera());
   whenKeyPressed('m', () => {
     showMap = !showMap;
   });
   whenKeyPressed('p', () => {
-    paused = !paused;
+    if (started) paused = !paused;
   });
   whenKeyPressed('o', () => toggleOrbit());
+  whenKeyPressed('v', () => {
+    hudOn = !hudOn;
+  });
   whenKeyPressed('l', () => toggleSlow());
   whenKeyPressed('b', () => toggleBeams());
   whenKeyPressed('g', () => toggleGate());
@@ -753,6 +940,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     started = false;
     paused = false;
     showMap = false;
+    hudOn = true;
     camMode = 0;
     camOrbit = 0;
     touchMode = false;
@@ -763,15 +951,11 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     beamView = 0;
     timeScale = 1;
     setRotationStyle('all around');
-    setupWorldPhysics();
     setQuality(2);
     truckRenderInit();
-    worldRenderInit();
-    spawnTruck(SPAWN_X, SPAWN_Y, SPAWN_HEADING, 0.05);
-    for (let i = 0; i < 30; i++) stepPhysics();
-    cx0 = carX - sind(heading) * CAM_DIST[0];
-    cy0 = carY - cosd(heading) * CAM_DIST[0];
-    cz0 = carZ + CAM_HEIGHT[0];
+    // the city waits behind the map menu
+    loadMap(2);
+    menuSel = 2;
     fpsTimer = timer();
     vLen[0] = ENG_LEN[0];
     vLen[1] = ENG_LEN[1];
@@ -847,5 +1031,13 @@ sprite('Mechanical', {
     setVolume(mechVol);
     clearSoundEffects();
     startSound(mechName);
+  });
+});
+
+// The thumbnail (tools/thumbnail.mjs): it covers the stage until the green flag is clicked, so the
+// project page shows it and Scratch takes it as the project's thumbnail when the project is saved.
+sprite('Thumbnail', { costumes: [{ name: 'thumbnail', file: 'thumbnail.png', resolution: 1 }], visible: true }, () => {
+  whenFlagClicked(() => {
+    hide();
   });
 });

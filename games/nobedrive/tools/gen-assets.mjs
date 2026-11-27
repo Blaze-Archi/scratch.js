@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTruck } from './truck-build.mjs';
-import { buildWorld, mapSVG, LIMIT, MATS } from './world.mjs';
+import { buildMap, mapSVG, mat, LIMIT, MATS, PROPS, MAP_NAMES, SUN as WORLD_SUN } from './world.mjs';
 import { label, textWidth } from '../../nobe/tools/font.js';
 import { PX, WHEEL_R } from './car.js';
 
@@ -34,7 +34,7 @@ function add(name, body, center) {
   return costumes.length;
 }
 
-export const SUN = (() => { const v = [-0.45, -0.35, 0.82]; const l = Math.hypot(...v); return v.map((x) => x / l); })();
+export const SUN = WORLD_SUN;
 export const FOCAL = 343; // must match nobedrive.js
 const PITCH = 12; // chase camera pitch, degrees (the backdrop's horizon depends on it)
 
@@ -114,24 +114,69 @@ for (let ai = 0; ai < TYRE_ANGLES.length; ai++) {
   }
 }
 
-// ------------------------------------------------------------------ trees (billboards, base at the centre)
-function treeArt(kind) {
-  if (kind === 0) {
-    // round leafy tree, 10 m tall at 20 px per metre
-    return svg(150, 204, `<rect x="66" y="120" width="18" height="82" rx="4" fill="#6b4a2e" stroke="#1d140c" stroke-width="4"/>
+// ------------------------------------------------------------------ billboard props (trees, lamps, ...)
+// Drawn at PROP_PXM px per metre at 100%, the base (where it stands) at the rotation centre: that is
+// also the pivot when one is knocked over.
+const PROP_PXM = 20.3;
+const propArt = {
+  tree: () => [150, 204, 75, 202, `<rect x="66" y="120" width="18" height="82" rx="4" fill="#6b4a2e" stroke="#1d140c" stroke-width="4"/>
 <circle cx="75" cy="78" r="58" fill="#3f8a3a" stroke="#14301a" stroke-width="5"/>
 <circle cx="52" cy="98" r="30" fill="#4a9a42"/><circle cx="96" cy="62" r="26" fill="#56a64b"/><circle cx="60" cy="52" r="18" fill="#62b257"/>
-<circle cx="75" cy="78" r="58" fill="none" stroke="#14301a" stroke-width="5"/>`);
-  }
-  return svg(120, 244, `<rect x="52" y="190" width="16" height="52" rx="4" fill="#5c3f27" stroke="#1d140c" stroke-width="4"/>
+<circle cx="75" cy="78" r="58" fill="none" stroke="#14301a" stroke-width="5"/>`],
+  pine: () => [120, 244, 60, 242, `<rect x="52" y="190" width="16" height="52" rx="4" fill="#5c3f27" stroke="#1d140c" stroke-width="4"/>
 <polygon points="60,4 108,104 12,104" fill="#2f6b3a" stroke="#102a16" stroke-width="5" stroke-linejoin="round"/>
 <polygon points="60,58 116,168 4,168" fill="#2f6b3a" stroke="#102a16" stroke-width="5" stroke-linejoin="round"/>
 <polygon points="60,110 116,206 4,206" fill="#2a6234" stroke="#102a16" stroke-width="5" stroke-linejoin="round"/>
-<polygon points="60,16 84,66 36,66" fill="#3d8248"/><polygon points="60,72 92,136 30,136" fill="#3a7c45"/>`);
+<polygon points="60,16 84,66 36,66" fill="#3d8248"/><polygon points="60,72 92,136 30,136" fill="#3a7c45"/>`],
+  // a street tree: slim trunk, light round crown
+  street: () => [96, 146, 48, 144, `<rect x="44" y="76" width="9" height="68" rx="3" fill="#6b4a2e" stroke="#1d140c" stroke-width="3"/>
+<ellipse cx="48" cy="52" rx="40" ry="46" fill="#5aa84a" stroke="#1d4020" stroke-width="4"/>
+<circle cx="34" cy="62" r="20" fill="#66b455"/><circle cx="60" cy="36" r="16" fill="#76c262"/>
+<ellipse cx="48" cy="52" rx="40" ry="46" fill="none" stroke="#1d4020" stroke-width="4"/>`],
+  palm: () => [140, 190, 66, 188, `<path d="M62 188 C60 140 66 90 76 40" fill="none" stroke="#1d140c" stroke-width="12" stroke-linecap="round"/>
+<path d="M62 188 C60 140 66 90 76 40" fill="none" stroke="#9a7348" stroke-width="7" stroke-linecap="round"/>
+${[[-60, 30], [-30, 6], [10, 0], [46, 14], [66, 44], [-50, 58]].map(([dx, dy]) => `<path d="M76 40 Q${76 + dx * 0.5} ${30 + dy * 0.3 - 20} ${76 + dx} ${40 + dy}" fill="none" stroke="#1d4020" stroke-width="11" stroke-linecap="round"/><path d="M76 40 Q${76 + dx * 0.5} ${30 + dy * 0.3 - 20} ${76 + dx} ${40 + dy}" fill="none" stroke="#4f9a3a" stroke-width="6" stroke-linecap="round"/>`).join('')}
+<circle cx="76" cy="40" r="6" fill="#6b4a2e" stroke="#1d140c" stroke-width="2"/>`],
+  bush: () => [64, 40, 32, 38, `<path d="M4 38 C2 22 12 12 22 14 C26 4 42 4 46 14 C58 12 64 26 60 38 Z" fill="#4a9a42" stroke="#14301a" stroke-width="3"/>
+<circle cx="24" cy="22" r="6" fill="#5cae50"/><circle cx="42" cy="18" r="5" fill="#66b85a"/>`],
+  // a street lamp: a pole with a T arm and two lamps (it looks the same from every side)
+  lamp: () => [72, 160, 36, 158, `<rect x="27" y="150" width="18" height="8" rx="2" fill="#3a3f45" stroke="#15181c" stroke-width="2"/>
+<rect x="33" y="10" width="6" height="142" fill="#4a5058" stroke="#15181c" stroke-width="2"/>
+<rect x="6" y="8" width="60" height="5" rx="2" fill="#4a5058" stroke="#15181c" stroke-width="2"/>
+<rect x="2" y="10" width="16" height="7" rx="3" fill="#3a3f45" stroke="#15181c" stroke-width="2"/><rect x="4" y="15" width="12" height="3" fill="#fff6c8"/>
+<rect x="54" y="10" width="16" height="7" rx="3" fill="#3a3f45" stroke="#15181c" stroke-width="2"/><rect x="56" y="15" width="12" height="3" fill="#fff6c8"/>`],
+  signal: () => [40, 120, 20, 118, `<rect x="17" y="30" width="6" height="88" fill="#4a5058" stroke="#15181c" stroke-width="2"/>
+<rect x="9" y="2" width="22" height="40" rx="4" fill="#2a2e33" stroke="#0f1114" stroke-width="2"/>
+<circle cx="20" cy="10" r="4.5" fill="#e8402f"/><circle cx="20" cy="22" r="4.5" fill="#6a5a1a"/><circle cx="20" cy="34" r="4.5" fill="#1f5a2a"/>`],
+  sign: () => [36, 62, 18, 60, `<rect x="16" y="20" width="4" height="40" fill="#8a9096" stroke="#15181c" stroke-width="1.5"/>
+<circle cx="18" cy="14" r="13" fill="#2f5fa8" stroke="#ffffff" stroke-width="2.5"/><circle cx="18" cy="14" r="14.5" fill="none" stroke="#15181c" stroke-width="1.5"/>
+<path d="M13 22 V6 H19 A5 5 0 0 1 19 16 H13" fill="none" stroke="#ffffff" stroke-width="3"/>`],
+  hydrant: () => [22, 22, 11, 20, `<rect x="5" y="17" width="12" height="4" rx="1" fill="#a82a22" stroke="#3a0e0a" stroke-width="1.2"/>
+<rect x="6" y="5" width="10" height="13" rx="2" fill="#d83a2f" stroke="#3a0e0a" stroke-width="1.2"/><rect x="2" y="9" width="18" height="4" rx="1.5" fill="#d83a2f" stroke="#3a0e0a" stroke-width="1.2"/>
+<rect x="8" y="1.5" width="6" height="4" rx="2" fill="#a82a22" stroke="#3a0e0a" stroke-width="1.2"/>`],
+  bin: () => [22, 27, 11, 25, `<rect x="3" y="5" width="16" height="20" rx="2" fill="#3a7a4a" stroke="#122a18" stroke-width="1.5"/>
+<rect x="1.5" y="2" width="19" height="5" rx="2" fill="#2f6a3e" stroke="#122a18" stroke-width="1.5"/><rect x="7" y="10" width="2" height="11" fill="#2a5a36"/><rect x="13" y="10" width="2" height="11" fill="#2a5a36"/>`],
+  cone: () => [20, 18, 10, 16, `<rect x="1" y="14" width="18" height="3" rx="1" fill="#e2642a" stroke="#4a1a08" stroke-width="1"/>
+<path d="M4 15 L8.5 1.5 H11.5 L16 15 Z" fill="#f07a32" stroke="#4a1a08" stroke-width="1"/><path d="M6.4 8 H13.6 L14.6 11 H5.4 Z" fill="#ffffff"/>`],
+  barrier: () => [50, 28, 25, 26, `<rect x="5" y="12" width="3" height="14" fill="#6b6b6b"/><rect x="42" y="12" width="3" height="14" fill="#6b6b6b"/>
+<rect x="1.5" y="3" width="47" height="11" rx="1.5" fill="#ffffff" stroke="#3a0e0a" stroke-width="1.5"/>
+${[0, 1, 2, 3, 4].map((i) => `<path d="M${4 + i * 10} 13 L${10 + i * 10} 4 H${14 + i * 10} L${8 + i * 10} 13 Z" fill="#d8342a"/>`).join('')}`],
+  // a stadium floodlight: a lattice mast and a bank of lights
+  flood: () => [96, 532, 48, 530, `<path d="M40 530 L45 60 H51 L56 530 Z" fill="#8a9096" stroke="#2a2e33" stroke-width="3"/>
+${Array.from({ length: 16 }, (_, i) => `<line x1="${41 + i * 0.3}" y1="${520 - i * 29}" x2="${55 - i * 0.3}" y2="${505 - i * 29}" stroke="#2a2e33" stroke-width="1.5"/>`).join('')}
+<rect x="6" y="6" width="84" height="56" rx="4" fill="#3a3f45" stroke="#15181c" stroke-width="3"/>
+${[0, 1, 2].map((r) => [0, 1, 2, 3].map((c) => `<rect x="${12 + c * 19}" y="${12 + r * 16}" width="15" height="11" rx="2" fill="#fff6c8"/>`).join('')).join('')}`],
+};
+// signboards for the Gridmap's areas: a board on two posts with the area's name
+for (const [kind, text, col] of [['board_jumps', 'JUMP PARK', '#f2d44a'], ['board_crash', 'CRASH TEST', '#ff9f7a'], ['board_offroad', 'OFF-ROAD', '#c6f2a8'], ['board_handling', 'HANDLING', '#9fd8ff'], ['board_drag', 'DRAG STRIP', '#ffffff']]) {
+  const w = textWidth(text, 2.6) + 24;
+  propArt[kind] = () => [w + 4, 104, (w + 4) / 2, 102, `<rect x="${w * 0.22}" y="40" width="7" height="62" fill="#8a9096" stroke="#15181c" stroke-width="2"/><rect x="${w * 0.78 - 3}" y="40" width="7" height="62" fill="#8a9096" stroke="#15181c" stroke-width="2"/>
+<rect x="2" y="2" width="${w}" height="46" rx="6" fill="#1d2630" stroke="${col}" stroke-width="3"/>${label(text, 14, 14, 2.6, col, 'rgba(0,0,0,0.5)')}`];
 }
-const TREE_H = [10, 12]; // metres
-add('tree_0', treeArt(0), [75, 202]);
-add('tree_1', treeArt(1), [60, 242]);
+for (const kind of Object.keys(PROPS)) {
+  const [w, h, cx, cy, body] = propArt[kind]();
+  add(`prop_${kind}`, svg(w, h, body), [cx, cy]);
+}
 
 // ------------------------------------------------------------------ distant mountains (a 360 degree band in 4 pieces)
 // At the screen centre one degree of yaw is FOCAL * pi / 180 px; each piece covers 90 degrees.
@@ -170,7 +215,64 @@ for (const ch of FONT_CHARS) {
 // big speed digits
 const bigDigit0 = costumes.length + 1;
 for (const ch of '0123456789') add(`d_${ch}`, svg(26, 34, label(ch, 1, 1, 4, '#ffffff', 'rgba(10,12,16,0.8)')), [1, 17]);
-add('panel', svg(132, 58, `<rect x="1" y="1" width="130" height="56" rx="10" fill="#0c1014" fill-opacity="0.6" stroke="#ffffff" stroke-opacity="0.22" stroke-width="2"/>${label('KM/H', 82, 8, 1.4, '#9fd8ff', 'rgba(0,0,0,0)')}${label('DMG', 8, 38, 1.4, '#ffb59f', 'rgba(0,0,0,0)')}${label('%', 100, 38, 1.4, '#ffb59f', 'rgba(0,0,0,0)')}${label('GEAR', 82, 22, 1.1, '#c6f2a8', 'rgba(0,0,0,0)')}`), [0, 58]);
+// seven-segment digits for the tachometer (the dashboard look of Nobe's), slanted, with the unlit
+// segments faintly showing; rotation centre at the left middle, SEG_ADV px apart
+const SEG_K = 1.35;
+const SEG_ADV = 17;
+{
+  const SEG = { a: [2, 1, 8, 1], b: [9, 2, 9, 8], c: [9, 10, 9, 16], d: [2, 17, 8, 17], e: [1, 10, 1, 16], f: [1, 2, 1, 8], g: [2, 9, 8, 9] };
+  const ON = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', R: 'eg' };
+  const w = 11 * SEG_K + 8;
+  const h = 18 * SEG_K + 4;
+  for (const ch of '0123456789R') {
+    let on = '';
+    let off = '';
+    for (const [k, [x1, y1, x2, y2]] of Object.entries(SEG)) {
+      const seg = `<path d="M${r2(x1 * SEG_K)} ${r2(y1 * SEG_K)} L${r2(x2 * SEG_K)} ${r2(y2 * SEG_K)}"/>`;
+      if (ON[ch].includes(k)) on += seg;
+      else off += seg;
+    }
+    add(`seg_${ch}`, svg(w, h, `<g transform="translate(5 2) skewX(-8)" stroke-linecap="round"><g stroke="#ffffff" stroke-opacity="0.09" stroke-width="3">${off}</g><g stroke="#0c1014" stroke-opacity="0.6" stroke-width="4.6">${on}</g><g stroke="#f4f7fa" stroke-width="3">${on}</g></g>`), [0, h / 2]);
+  }
+}
+
+// the tachometer (Nobe's round gauge): 0-7000 RPM, red from the redline, the gear and the speed
+// go inside it; beside it on the right, the track of the damage arc (filled with the pen)
+const TACHO_R = 52;
+const DMG_R = TACHO_R + 11; // the damage arc: radius, and its span (degrees either side of level)
+const DMG_SPAN = 52;
+const DMG_SEGS = 10;
+{
+  const R = TACHO_R;
+  const C = R + 22;
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const P = (deg, r) => [r1(C + Math.cos((deg * Math.PI) / 180) * r), r1(C + Math.sin((deg * Math.PI) / 180) * r)];
+  const ang = (rpm) => -225 + (rpm / 7000) * 270;
+  let body = '';
+  // damage arc track: from the bottom (+DMG_SPAN, y down) to the top
+  const [ax, ay] = P(DMG_SPAN, DMG_R), [bx, by] = P(-DMG_SPAN, DMG_R);
+  body += `<path d="M${ax} ${ay} A${DMG_R} ${DMG_R} 0 0 0 ${bx} ${by}" fill="none" stroke="#0c1014" stroke-opacity="0.7" stroke-width="11" stroke-linecap="round"/>`;
+  body += `<path d="M${ax} ${ay} A${DMG_R} ${DMG_R} 0 0 0 ${bx} ${by}" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="7" stroke-linecap="round"/>`;
+  body += label('DMG', ax - 4, ay + 6, 1.1, '#ffb59f', 'rgba(0,0,0,0.7)');
+  // the dial
+  body += `<circle cx="${C}" cy="${C}" r="${R + 1}" fill="#0c1014" fill-opacity="0.8" stroke="#ffffff" stroke-opacity="0.3" stroke-width="2"/>`;
+  const [rx0, ry0] = P(ang(6000), R - 2), [rx1, ry1] = P(ang(7000), R - 2);
+  body += `<path d="M${rx0} ${ry0} A${R - 2} ${R - 2} 0 0 1 ${rx1} ${ry1}" fill="none" stroke="#e0402f" stroke-width="3.5"/>`;
+  for (let i = 0; i <= 28; i++) {
+    const rpm = i * 250;
+    const major = i % 4 === 0;
+    const col = rpm >= 6000 ? '#ff5a4a' : '#e8edf2';
+    const [x0, y0] = P(ang(rpm), major ? R - 11 : R - 6);
+    const [x1, y1] = P(ang(rpm), R - 2);
+    body += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${col}" stroke-width="${major ? 2.4 : 1.2}"/>`;
+    if (major && rpm > 0 && rpm < 7000) {
+      const [lx, ly] = P(ang(rpm), R - 19);
+      body += label(String(rpm / 1000), lx - 3.2, ly - 4.6, 1.3, col, 'rgba(0,0,0,0)');
+    }
+  }
+  body += label('KM/H', C - textWidth('KM/H', 1.1) / 2, C + 34, 1.1, '#8fa3b5', 'rgba(0,0,0,0)');
+  add('tacho', svg(2 * C, 2 * C, body), [C, C]);
+}
 // touch joystick: a ring (up = gas, down = brake / reverse, sides = steer) and the knob
 {
   const R = 58;
@@ -189,7 +291,7 @@ add('panel', svg(132, 58, `<rect x="1" y="1" width="130" height="56" rx="10" fil
   knob += `<ellipse cx="${K - 3}" cy="${K - 5}" rx="8" ry="5" fill="#ffffff" fill-opacity="0.25"/>`;
   add('joy_knob', svg(2 * K + 6, 2 * K + 6, knob), [K + 3, K + 3]);
 }
-for (const [name, text, color, on] of [['reset', 'RESET', '#ffffff'], ['cam', 'CAM', '#9fd8ff'], ['map', 'MAP', '#c6f2a8'], ['horn', 'HORN', '#ffd36b'], ['orbit', 'ORBIT', '#f2d44a'], ['orbit_on', 'ORBIT', '#0c1014', '#f2d44a'], ['slow', 'SLOW', '#9fd8ff'], ['slow_on', 'SLOW', '#0c1014', '#9fd8ff'], ['beam', 'BEAMS', '#ff9f7a'], ['beam_on', 'BEAMS', '#0c1014', '#ff9f7a'], ['gate', 'GATE', '#e8eef5'], ['gate_on', 'GATE', '#0c1014', '#e8eef5']]) {
+for (const [name, text, color, on] of [['reset', 'RESET', '#ffffff'], ['cam', 'CAM', '#9fd8ff'], ['map', 'MAP', '#c6f2a8'], ['horn', 'HORN', '#ffd36b'], ['orbit', 'ORBIT', '#f2d44a'], ['orbit_on', 'ORBIT', '#0c1014', '#f2d44a'], ['slow', 'SLOW', '#9fd8ff'], ['slow_on', 'SLOW', '#0c1014', '#9fd8ff'], ['beam', 'BEAMS', '#ff9f7a'], ['beam_on', 'BEAMS', '#0c1014', '#ff9f7a'], ['gate', 'GATE', '#e8eef5'], ['gate_on', 'GATE', '#0c1014', '#e8eef5'], ['menu', 'MAPS', '#f2d44a']]) {
   const w = 58;
   const h = 30;
   add(`btn_${name}`, svg(w, h, `<rect x="1.5" y="1.5" width="${w - 3}" height="${h - 3}" rx="8" fill="${on || '#0c1014'}" fill-opacity="${on ? 0.95 : 0.72}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"/>${label(text, (w - textWidth(text, 1.6)) / 2, (h - 7 * 1.6) / 2, 1.6, color, 'rgba(0,0,0,0)')}`), [w / 2, h / 2]);
@@ -199,26 +301,47 @@ for (const [name, text, color, on] of [['reset', 'RESET', '#ffffff'], ['cam', 'C
 // costume taller than 1.5 stages: the sky (above the horizon, rotation centre at its foot) and the
 // grass (below it, centre at its top).
 add('sky_orbit', svg(484, 300, `<defs><linearGradient id="os" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f9bd8"/><stop offset="0.45" stop-color="#5fa8e0"/><stop offset="1" stop-color="#cfe6f3"/></linearGradient></defs><rect width="484" height="300" fill="url(#os)"/>`), [242, 300]);
-add('grass_orbit', svg(484, 500, `<defs><linearGradient id="og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b7cfa2"/><stop offset="0.06" stop-color="#8fbb62"/><stop offset="1" stop-color="#628f3b"/></linearGradient></defs><rect width="484" height="500" fill="url(#og)"/>`), [242, 0]);
-// minimap: the whole map, 120 px
+// the ground below the horizon, one per map (the Gridmap's grey concrete, the city's grass)
+const GROUND_GRAD = [['#c9ccc5', '#a9ada5', '#979b93'], ['#b7cfa2', '#8fbb62', '#628f3b']];
+GROUND_GRAD.forEach(([a, b, c], i) => add(`ground_orbit_${i + 1}`, svg(484, 500, `<defs><linearGradient id="og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="0.06" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient></defs><rect width="484" height="500" fill="url(#og)"/>`), [242, 0]));
+// minimap (120 px) and the map screen, one of each per map
 const MAP_PX = 120;
-add('minimap', svg(MAP_PX + 6, MAP_PX + 6, `<rect x="0" y="0" width="${MAP_PX + 6}" height="${MAP_PX + 6}" rx="8" fill="#0c1014" fill-opacity="0.7"/><g transform="translate(3 3)"><clipPath id="mc"><rect width="${MAP_PX}" height="${MAP_PX}" rx="6"/></clipPath><g clip-path="url(#mc)">${mapSVG(MAP_PX, { detail: false })}</g></g>`), [(MAP_PX + 6) / 2, (MAP_PX + 6) / 2]);
+for (const id of [1, 2]) add(`minimap_${id}`, svg(MAP_PX + 6, MAP_PX + 6, `<rect x="0" y="0" width="${MAP_PX + 6}" height="${MAP_PX + 6}" rx="8" fill="#0c1014" fill-opacity="0.7"/><g transform="translate(3 3)"><clipPath id="mc"><rect width="${MAP_PX}" height="${MAP_PX}" rx="6"/></clipPath><g clip-path="url(#mc)">${mapSVG(MAP_PX, id, { detail: false })}</g></g>`), [(MAP_PX + 6) / 2, (MAP_PX + 6) / 2]);
 const MAP_BIG = 340;
-add('bigmap', svg(MAP_BIG + 10, MAP_BIG + 10, `<rect x="0" y="0" width="${MAP_BIG + 10}" height="${MAP_BIG + 10}" rx="10" fill="#0c1014" fill-opacity="0.85"/><g transform="translate(5 5)">${mapSVG(MAP_BIG)}</g>`), [(MAP_BIG + 10) / 2, (MAP_BIG + 10) / 2]);
-// title card
+for (const id of [1, 2]) add(`bigmap_${id}`, svg(MAP_BIG + 10, MAP_BIG + 10, `<rect x="0" y="0" width="${MAP_BIG + 10}" height="${MAP_BIG + 10}" rx="10" fill="#0c1014" fill-opacity="0.85"/><g transform="translate(5 5)">${mapSVG(MAP_BIG, id)}</g>`), [(MAP_BIG + 10) / 2, (MAP_BIG + 10) / 2]);
+// the map menu: the title and a card per map (a picture of it, its name, what is there)
+const MENU_W = 460;
+const MENU_H = 300;
+const CARD_W = 200;
+const CARD_H = 192;
+const CARD_DX = 112; // card centres on the stage: (-CARD_DX, CARD_Y) and (CARD_DX, CARD_Y)
+const CARD_Y = -26;
 {
-  const w = 330;
-  const h = 150;
-  let body = `<rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="16" fill="#0c1014" fill-opacity="0.78" stroke="#f2d44a" stroke-width="3"/>`;
-  body += label('NOBE', (w - textWidth('NOBE', 7)) / 2, 16, 7, '#f2d44a', 'rgba(0,0,0,0.6)');
-  body += label('DRIVE', (w - textWidth('DRIVE', 4)) / 2, 72, 4, '#ffffff', 'rgba(0,0,0,0.6)');
-  const t1 = '3D NODE-BEAM FREE ROAM';
-  body += label(t1, (w - textWidth(t1, 1.5)) / 2, 110, 1.5, '#9fd8ff', 'rgba(0,0,0,0)');
-  const t2 = 'PRESS ANY KEY OR TAP TO DRIVE';
-  body += label(t2, (w - textWidth(t2, 1.4)) / 2, 128, 1.4, '#e8eef5', 'rgba(0,0,0,0)');
-  add('title', svg(w, h, body), [w / 2, h / 2]);
+  let body = `<rect x="2" y="2" width="${MENU_W - 4}" height="${MENU_H - 4}" rx="16" fill="#0c1014" fill-opacity="0.8" stroke="#f2d44a" stroke-width="3"/>`;
+  body += label('NOBE', MENU_W / 2 - textWidth('NOBE DRIVE', 4.6) / 2, 14, 4.6, '#f2d44a', 'rgba(0,0,0,0.6)');
+  body += label('DRIVE', MENU_W / 2 - textWidth('NOBE DRIVE', 4.6) / 2 + 5 * 6 * 4.6, 14, 4.6, '#ffffff', 'rgba(0,0,0,0.6)');
+  const sub = '3D NODE-BEAM FREE ROAM  -  CHOOSE A MAP';
+  body += label(sub, (MENU_W - textWidth(sub, 1.4)) / 2, 54, 1.4, '#9fd8ff', 'rgba(0,0,0,0)');
+  const info = [['GRIDMAP', 'JUMPS - CRASHES - OFF-ROAD'], ['CITY', 'STREETS - PARKS - STADIUM']];
+  for (const id of [1, 2]) {
+    const cx = MENU_W / 2 + (id === 1 ? -CARD_DX : CARD_DX);
+    const cy = MENU_H / 2 - CARD_Y;
+    const x0 = cx - CARD_W / 2;
+    const y0 = cy - CARD_H / 2;
+    body += `<rect x="${x0}" y="${y0}" width="${CARD_W}" height="${CARD_H}" rx="10" fill="#1d2630" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>`;
+    const P = 132;
+    body += `<g transform="translate(${cx - P / 2} ${y0 + 10})"><clipPath id="mm${id}"><rect width="${P}" height="${P}" rx="6"/></clipPath><g clip-path="url(#mm${id})">${mapSVG(P, id, { detail: false })}</g></g>`;
+    const [name, what] = info[id - 1];
+    body += label(name, cx - textWidth(name, 2.4) / 2, y0 + P + 18, 2.4, '#ffffff', 'rgba(0,0,0,0.6)');
+    body += label(what, cx - textWidth(what, 1.2) / 2, y0 + P + 42, 1.2, '#c6f2a8', 'rgba(0,0,0,0)');
+    body += `<circle cx="${x0 + 14}" cy="${y0 + 14}" r="12" fill="#f2d44a" stroke="#0c1014" stroke-width="2"/>${label(String(id), x0 + 14 - 4.5, y0 + 14 - 6.3, 1.8, '#0c1014', 'rgba(0,0,0,0)')}`;
+  }
+  const hint = 'CLICK A MAP OR PRESS 1 OR 2';
+  body += label(hint, (MENU_W - textWidth(hint, 1.4)) / 2, MENU_H - 22, 1.4, '#e8eef5', 'rgba(0,0,0,0)');
+  add('menu', svg(MENU_W, MENU_H, body), [MENU_W / 2, MENU_H / 2]);
+  add('menu_sel', svg(CARD_W + 10, CARD_H + 10, `<rect x="2.5" y="2.5" width="${CARD_W + 5}" height="${CARD_H + 5}" rx="12" fill="none" stroke="#f2d44a" stroke-width="4"/>`), [(CARD_W + 10) / 2, (CARD_H + 10) / 2]);
 }
-const help = ['ARROWS OR WASD  DRIVE AND STEER', 'SPACE  HANDBRAKE      H  HORN', 'R  RESET HERE    T  BACK TO THE GARAGE', 'C  CAMERA      M  MAP      P  PAUSE', 'O  ORBIT CAMERA: DRAG TO LOOK AROUND', 'L  SLOW MOTION   B  BEAM VIEW   G  TAILGATE', 'TOUCH: DRAG THE STICK UP TO DRIVE,', 'DOWN TO BRAKE AND REVERSE, SIDEWAYS TO STEER'];
+const help = ['ARROWS OR WASD  DRIVE AND STEER', 'SPACE  HANDBRAKE      H  HORN', 'R  RESET HERE    1-6  JUMP TO A PLACE', 'C  CAMERA      M  MAP      P  PAUSE', 'O  ORBIT CAMERA: DRAG TO LOOK AROUND', 'L  SLOW MOTION   B  BEAM VIEW   G  TAILGATE', 'N  BACK TO THE MAP MENU   V  PHOTO MODE', 'TOUCH: DRAG THE STICK UP TO DRIVE,', 'DOWN TO BRAKE AND REVERSE, SIDEWAYS TO STEER'];
 {
   const w = 420;
   const h = 40 + help.length * 18;
@@ -229,16 +352,21 @@ const help = ['ARROWS OR WASD  DRIVE AND STEER', 'SPACE  HANDBRAKE      H  HORN'
 }
 
 // ------------------------------------------------------------------ backdrops: sky, hazy horizon, grass
-function backdrop(pitch) {
+function backdrop(pitch, [a, b, c]) {
   const hy = 180 - FOCAL * Math.tan((pitch * Math.PI) / 180);
   return svg(480, 360, `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fa8e0"/><stop offset="1" stop-color="#cfe6f3"/></linearGradient>
-<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b7cfa2"/><stop offset="0.1" stop-color="#8fbb62"/><stop offset="1" stop-color="#6c9e43"/></linearGradient></defs>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="0.1" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient></defs>
 <rect width="480" height="${r2(hy)}" fill="url(#s)"/><rect y="${r2(hy)}" width="480" height="${r2(360 - hy)}" fill="url(#g)"/>`);
 }
+// per map, one for each camera mode (in camera-mode order: low chase, chase, far)
 const backdrops = [];
-for (const [name, pitch] of [['chase', PITCH], ['low', 5], ['high', 24]]) {
-  fs.writeFileSync(path.join(ASSETS, `sky_${name}.svg`), backdrop(pitch));
-  backdrops.push({ name: `sky_${name}`, file: `assets/sky_${name}.svg` });
+const BD_NAMES = [];
+for (const [prefix, grad] of [['grid', ['#c9ccc5', '#a9ada5', '#9a9e96']], ['sky', ['#b7cfa2', '#8fbb62', '#6c9e43']]]) {
+  for (const [name, pitch] of [['low', 5], ['chase', PITCH], ['high', 24]]) {
+    fs.writeFileSync(path.join(ASSETS, `${prefix}_${name}.svg`), backdrop(pitch, grad));
+    backdrops.push({ name: `${prefix}_${name}`, file: `assets/${prefix}_${name}.svg` });
+    BD_NAMES.push(`${prefix}_${name}`);
+  }
 }
 
 // ------------------------------------------------------------------ sounds (shared with Nobe)
@@ -249,7 +377,6 @@ for (const f of ['engine-idle.wav', 'engine-low.wav', 'engine-mid.wav', 'sfx-ski
 // ================================================================== data tables
 const T = buildTruck();
 const V = T.veh;
-const W = buildWorld();
 const hex = (c) => parseInt(c.slice(1), 16);
 const lists = [];
 const list = (name, a) => lists.push(`export const ${name} = [${a.map((v) => (typeof v === 'number' ? +v.toFixed(4) : JSON.stringify(v))).join(', ')}];`);
@@ -375,37 +502,57 @@ list('TM_BRIGHT', matNames.map((m) => T.materials[m].bright));
 list('TM_SHADE', matNames.map((m) => T.materials[m].shade));
 list('TM_RGB', matNames.map((m) => hex(T.materials[m].rgb)));
 
-// ---------------- render: the world (indices 1-based)
+// ---------------- the maps (indices 1-based unless noted). Both maps' items share the lists (map 1
+// first); per map: the range of its flats, its own section of the render grid, the physics grids, its
+// big flats and its spawns.
+const MAPS = [buildMap(1), buildMap(2)];
 const wmat = (m) => MATS[m];
 const lit = (n, m) => wmat(m).bright + 14 * (n[0] * SUN[0] + n[1] * SUN[1] + n[2] * SUN[2]);
+const allFlats = MAPS.flatMap((M) => M.flats);
+const allLines = MAPS.flatMap((M) => M.lines);
+const allSolids = MAPS.flatMap((M) => M.solids);
+const allProps = MAPS.flatMap((M) => M.props);
+for (const [what, n] of [['flats', allFlats.length], ['lines', allLines.length], ['solids', allSolids.length], ['props', allProps.length]]) if (n >= 10000) throw new Error(`too many ${what} for the grid codes`);
+// where each map's items start (0-based) in the shared lists
+const first = (key) => [0, MAPS[0][key].length];
+const flat0 = first('flats');
+const line0 = first('lines');
+const solid0 = first('solids');
+const prop0 = first('props');
+val('MAP_COUNT', 2);
+list('MAP_FL0', flat0);
+list('MAP_FL1', [MAPS[0].flats.length, allFlats.length]);
 // flat patches
 {
   const v0 = [], vn = [], vx = [], vy = [], cx = [], cy = [], cr = [], cos = [], hue = [], br = [], frgbF = [];
-  for (const f of W.flats) {
+  for (const f of allFlats) {
     v0.push(vx.length + 1); vn.push(f.p.length);
     for (const p of f.p) { vx.push(p[0]); vy.push(p[1]); }
     const mx = f.p.reduce((s, p) => s + p[0], 0) / f.p.length, my = f.p.reduce((s, p) => s + p[1], 0) / f.p.length;
     cx.push(mx); cy.push(my); cr.push(Math.max(...f.p.map((p) => Math.hypot(p[0] - mx, p[1] - my))));
     cos.push(setBase[wmat(f.mat).set]); hue.push(wmat(f.mat).hue); br.push(wmat(f.mat).bright); frgbF.push(hex(wmat(f.mat).rgb));
   }
-  val('FL_COUNT', W.flats.length);
+  val('FL_COUNT', allFlats.length);
   list('FL_V0', v0); list('FL_VN', vn); list('FV_X', vx); list('FV_Y', vy);
   list('FL_CX', cx); list('FL_CY', cy); list('FL_R', cr); list('FL_COS', cos); list('FL_HUE', hue); list('FL_BRIGHT', br); list('FL_RGB', frgbF);
 }
-val('LN_COUNT', W.lines.length);
-list('LN_AX', W.lines.map((l) => l.a[0]));
-list('LN_AY', W.lines.map((l) => l.a[1]));
-list('LN_BX', W.lines.map((l) => l.b[0]));
-list('LN_BY', W.lines.map((l) => l.b[1]));
-list('LN_RGB', W.lines.map((l) => hex(l.rgb)));
-list('LN_W', W.lines.map((l) => l.w));
-list('LN_R', W.lines.map((l) => r2(Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) / 2)));
-// solids: render faces and physics planes are the same faces
+// painted lines
+val('LN_COUNT', allLines.length);
+list('LN_AX', allLines.map((l) => l.a[0]));
+list('LN_AY', allLines.map((l) => l.a[1]));
+list('LN_BX', allLines.map((l) => l.b[0]));
+list('LN_BY', allLines.map((l) => l.b[1]));
+list('LN_RGB', allLines.map((l) => hex(l.rgb)));
+list('LN_W', allLines.map((l) => l.w));
+list('LN_DET', allLines.map((l) => l.det || 0));
+list('LN_R', allLines.map((l) => r2(Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) / 2)));
+// solids: render faces and physics planes are the same faces; decos: pen lines on faces
 {
   const sv0 = [], svn = [], svx = [], svy = [], svz = [], sf0 = [], sfn = [];
-  const fv0 = [], fvn = [], fv = [], fnx = [], fny = [], fnz = [], fd = [], fcos = [], fhue = [], fbr = [], frgb = [];
-  const ocx = [], ocy = [], ocz = [], ocr = [], oflat = [];
-  for (const o of W.solids) {
+  const fnx = [], fny = [], fnz = [], fd = [], fcos = [], fhue = [], fbr = [], frgb = [], fv0 = [], fvn = [], fv = [], fd0 = [], fdn = [], fdf = [];
+  const dax = [], day = [], daz = [], dbx = [], dby = [], dbz = [], dw = [], drgb = [];
+  const ocx = [], ocy = [], ocz = [], ocr = [], oflat = [], k1x = [], k1y = [], k2x = [], k2y = [];
+  for (const o of allSolids) {
     const base = svx.length;
     sv0.push(base + 1); svn.push(o.verts.length);
     for (const p of o.verts) { svx.push(p[0]); svy.push(p[1]); svz.push(p[2]); }
@@ -415,80 +562,129 @@ list('LN_R', W.lines.map((l) => r2(Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) 
       for (const i of f.ids) fv.push(base + i + 1);
       fnx.push(f.n[0]); fny.push(f.n[1]); fnz.push(f.n[2]); fd.push(f.d);
       fcos.push(setBase[wmat(f.mat).set]); fhue.push(wmat(f.mat).hue); fbr.push(Math.round(lit(f.n, f.mat))); frgb.push(hex(wmat(f.mat).rgb));
+      // lines for up close only (the floors cutting window columns into windows) go last
+      const decos = [...f.deco.filter((d) => !d.near), ...f.deco.filter((d) => d.near)];
+      fd0.push(dax.length + 1); fdn.push(decos.length); fdf.push(decos.filter((d) => !d.near).length);
+      for (const d of decos) {
+        dax.push(d.a[0]); day.push(d.a[1]); daz.push(d.a[2]); dbx.push(d.b[0]); dby.push(d.b[1]); dbz.push(d.b[2]); dw.push(d.w); drgb.push(hex(d.rgb));
+      }
     }
     ocx.push(o.center[0]); ocy.push(o.center[1]); ocz.push(o.center[2]); ocr.push(o.r);
-    oflat.push(o.kind === 'box' && o.tall ? 0 : 1);
+    // ramps, hills and low things go behind what stands on them; buildings sort by their far end
+    oflat.push(o.tall || o.key || o.kind === 'car' ? 0 : 1);
+    const k = o.key || [0, 0, 0, 0];
+    k1x.push(k[0]); k1y.push(k[1]); k2x.push(k[2]); k2y.push(k[3]);
   }
-  val('SO_COUNT', W.solids.length);
+  val('SO_COUNT', allSolids.length);
   list('SO_V0', sv0); list('SO_VN', svn); list('SV_X', svx); list('SV_Y', svy); list('SV_Z', svz);
   list('SO_F0', sf0); list('SO_FN', sfn);
   list('SF_V0', fv0); list('SF_VN', fvn); list('SFV', fv);
   list('SF_NX', fnx); list('SF_NY', fny); list('SF_NZ', fnz); list('SF_D', fd);
   list('SF_COS', fcos); list('SF_HUE', fhue); list('SF_BRIGHT', fbr); list('SF_RGB', frgb);
+  list('SF_D0', fd0); list('SF_DN', fdn); list('SF_DNF', fdf);
+  list('DL_AX', dax); list('DL_AY', day); list('DL_AZ', daz); list('DL_BX', dbx); list('DL_BY', dby); list('DL_BZ', dbz); list('DL_W', dw); list('DL_RGB', drgb);
   list('SO_CX', ocx); list('SO_CY', ocy); list('SO_CZ', ocz); list('SO_R', ocr); list('SO_FLAT', oflat);
+  list('SO_K1X', k1x); list('SO_K1Y', k1y); list('SO_K2X', k2x); list('SO_K2Y', k2y);
+  console.log(`decos: ${dax.length} lines`);
 }
-val('TR_COUNT', W.trees.length);
-list('TR_X', W.trees.map((t) => t.p[0]));
-list('TR_Y', W.trees.map((t) => t.p[1]));
-list('TR_COS', W.trees.map((t) => num[`tree_${t.kind}`]));
-list('TR_S', W.trees.map((t) => r2(t.size)));
-val('TREE_PXM', 20.3); // tree costumes: px per metre at 100%
-// render grid: which flats, lines, solids and trees overlap each 64 m cell (code: kind * 10000 +
-// index, 1-based). An item is listed in every cell its bounding circle touches; the renderer marks
-// what it has already looked at this frame.
+// billboard props
+const propKinds = Object.keys(PROPS);
+val('PR_COUNT', allProps.length);
+list('PR_X', allProps.map((t) => t.p[0]));
+list('PR_Y', allProps.map((t) => t.p[1]));
+list('PR_COS', allProps.map((t) => num[`prop_${t.kind}`]));
+list('PR_S', allProps.map((t) => r2(t.size)));
+list('PR_HIT', allProps.map((t) => PROPS[t.kind].hit));
+list('PR_FAR', allProps.map((t) => PROPS[t.kind].far));
+list('PR_DRAG', allProps.map((t) => PROPS[t.kind].drag || 1));
+list('PR_H', allProps.map((t) => r2(PROPS[t.kind].h * t.size)));
+val('PROP_PXM', PROP_PXM);
+// render grid: per map, which flats, lines, solids and props overlap each 64 m cell (code: kind *
+// 10000 + index, 1-based, indices into the shared lists). An item is listed in every cell its bounding
+// circle touches; the renderer marks what it has already looked at this frame. Big flats are not in
+// the grid: the renderer checks them every frame.
 {
   const CELLR = 64;
   const x0 = -LIMIT - 32;
   const n = Math.ceil((2 * LIMIT + 64) / CELLR);
-  const cells = Array.from({ length: n * n }, () => []);
-  const addTo = (cx, cy, rad, code) => {
-    const c0 = Math.max(0, Math.floor((cx - rad - x0) / CELLR)), c1 = Math.min(n - 1, Math.floor((cx + rad - x0) / CELLR));
-    const r0 = Math.max(0, Math.floor((cy - rad - x0) / CELLR)), r1 = Math.min(n - 1, Math.floor((cy + rad - x0) / CELLR));
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) cells[r * n + c].push(code);
-  };
-  // big ground patches are not in the grid: the renderer checks them every frame
-  const bigFlats = [];
-  W.flats.forEach((f, i) => {
-    const mx = f.p.reduce((s, p) => s + p[0], 0) / f.p.length, my = f.p.reduce((s, p) => s + p[1], 0) / f.p.length;
-    const rad = Math.max(...f.p.map((p) => Math.hypot(p[0] - mx, p[1] - my)));
-    if (rad > 60) bigFlats.push(i + 1);
-    else addTo(mx, my, rad, 10000 + i + 1);
+  const start = [], items = [], rg0 = [], big = [], bf0 = [], bf1 = [];
+  MAPS.forEach((M, m) => {
+    const cells = Array.from({ length: n * n }, () => []);
+    const addTo = (cx, cy, rad, code) => {
+      const c0 = Math.max(0, Math.floor((cx - rad - x0) / CELLR)), c1 = Math.min(n - 1, Math.floor((cx + rad - x0) / CELLR));
+      const r0 = Math.max(0, Math.floor((cy - rad - x0) / CELLR)), r1 = Math.min(n - 1, Math.floor((cy + rad - x0) / CELLR));
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) cells[r * n + c].push(code);
+    };
+    bf0.push(big.length);
+    M.flats.forEach((f, i) => {
+      const mx = f.p.reduce((s, p) => s + p[0], 0) / f.p.length, my = f.p.reduce((s, p) => s + p[1], 0) / f.p.length;
+      const rad = Math.max(...f.p.map((p) => Math.hypot(p[0] - mx, p[1] - my)));
+      if (rad > 60) big.push(flat0[m] + i + 1);
+      else addTo(mx, my, rad, 10000 + flat0[m] + i + 1);
+    });
+    bf1.push(big.length);
+    M.lines.forEach((l, i) => addTo((l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2, Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) / 2, 20000 + line0[m] + i + 1));
+    M.solids.forEach((o, i) => addTo(o.center[0], o.center[1], o.r, 30000 + solid0[m] + i + 1));
+    M.props.forEach((t, i) => addTo(t.p[0], t.p[1], 3, 40000 + prop0[m] + i + 1));
+    rg0.push(start.length);
+    for (const c of cells) { start.push(items.length + 1); items.push(...c); }
+    start.push(items.length + 1);
   });
-  list('BIG_FLATS', bigFlats);
-  W.lines.forEach((l, i) => addTo((l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2, Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) / 2, 20000 + i + 1));
-  W.solids.forEach((o, i) => addTo(o.center[0], o.center[1], o.r, 30000 + i + 1));
-  W.trees.forEach((t, i) => addTo(t.p[0], t.p[1], 3, 40000 + i + 1));
-  const start = [], items = [];
-  for (const c of cells) { start.push(items.length + 1); items.push(...c); }
-  start.push(items.length + 1);
+  list('BIG_FLATS', big);
+  list('MAP_BF0', bf0);
+  list('MAP_BF1', bf1);
   val('RG_X0', x0); val('RG_CELL', CELLR); val('RG_N', n);
+  list('MAP_RG0', rg0);
   list('RG_START', start); list('RG_ITEM', items);
-  val('ITEM_COUNT', 50000);
-  console.log(`render grid: ${n}x${n} cells, ${items.length} entries`);
+  console.log(`render grid: ${n}x${n} cells per map, ${items.length} entries`);
 }
-// physics grid (32 m cells, must match physics.js): solids overlapping each cell (1-based)
+// physics grids (32 m cells, must match physics.js), per map: the solids overlapping each cell, and
+// the props that can be knocked over near each cell (1-based; starts are 0-based into the item list)
 {
   const CELL = 32;
   const x0 = -LIMIT - 64;
   const n = Math.ceil((2 * LIMIT + 128) / CELL);
-  const cells = Array.from({ length: n * n }, () => []);
-  W.solids.forEach((o, i) => {
-    const c0 = Math.max(0, Math.floor((o.center[0] - o.r - x0) / CELL)), c1 = Math.min(n - 1, Math.floor((o.center[0] + o.r - x0) / CELL));
-    const r0 = Math.max(0, Math.floor((o.center[1] - o.r - x0) / CELL)), r1 = Math.min(n - 1, Math.floor((o.center[1] + o.r - x0) / CELL));
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) cells[r * n + c].push(i + 1);
+  const start = [], items = [], pg0 = [], pstart = [], pitems = [];
+  MAPS.forEach((M, m) => {
+    const cells = Array.from({ length: n * n }, () => []);
+    const pcells = Array.from({ length: n * n }, () => []);
+    const span = (cx, cy, rad, to, code) => {
+      const c0 = Math.max(0, Math.floor((cx - rad - x0) / CELL)), c1 = Math.min(n - 1, Math.floor((cx + rad - x0) / CELL));
+      const r0 = Math.max(0, Math.floor((cy - rad - x0) / CELL)), r1 = Math.min(n - 1, Math.floor((cy + rad - x0) / CELL));
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) to[r * n + c].push(code);
+    };
+    M.solids.forEach((o, i) => span(o.center[0], o.center[1], o.r, cells, solid0[m] + i + 1));
+    M.props.forEach((t, i) => { if (PROPS[t.kind].hit > 0) span(t.p[0], t.p[1], PROPS[t.kind].hit * t.size + 3.5, pcells, prop0[m] + i + 1); });
+    pg0.push(start.length);
+    for (const c of cells) { start.push(items.length); items.push(...c); }
+    start.push(items.length);
+    for (const c of pcells) { pstart.push(pitems.length); pitems.push(...c); }
+    pstart.push(pitems.length);
   });
-  const start = [], items = [];
-  for (const c of cells) { start.push(items.length); items.push(...c); }
-  start.push(items.length);
   val('PG_X0', x0); val('PG_N', n);
+  list('MAP_PG0', pg0);
   list('PG_START', start); list('PG_ITEM', items);
+  list('PP_START', pstart); list('PP_ITEM', pitems);
 }
-val('SPAWN_X', W.spawns[0].p[0]);
-val('SPAWN_Y', W.spawns[0].p[1]);
-val('SPAWN_HEADING', W.spawns[0].heading);
-list('SPOT_X', W.spawns.map((s) => s.p[0]));
-list('SPOT_Y', W.spawns.map((s) => s.p[1]));
-list('SPOT_H', W.spawns.map((s) => s.heading));
+// places to start from (number keys)
+{
+  const all = MAPS.flatMap((M) => M.spawns);
+  list('MAP_SP0', [0, MAPS[0].spawns.length]);
+  list('MAP_SPN', MAPS.map((M) => M.spawns.length));
+  list('SPOT_X', all.map((s) => s.p[0]));
+  list('SPOT_Y', all.map((s) => s.p[1]));
+  list('SPOT_H', all.map((s) => s.heading));
+  list('SPOT_NAME', all.map((s) => s.name));
+}
+// the bare ground of each map (under the truck's shadow when it is on no patch)
+{
+  const g = MAPS.map((M) => wmat(mat(M.ground)));
+  list('MAP_GCOS', g.map((m) => setBase[m.set]));
+  list('MAP_GHUE', g.map((m) => m.hue));
+  list('MAP_GBRIGHT', g.map((m) => m.bright));
+  list('MAP_GRGB', g.map((m) => hex(m.rgb)));
+}
+list('BD_NAMES', BD_NAMES);
 val('MAP_LIMIT', LIMIT);
 
 // ---------------- costume numbers
@@ -511,10 +707,29 @@ val('HILLS_W', PIECE_W);
 val('DEG_PX', DEG_PX);
 val('C_GLYPH', glyph0);
 val('FONT_R', FONT_CHARS.indexOf('R'));
+val('FONT_PCT', FONT_CHARS.indexOf('%'));
 val('FONT_CHARS', FONT_CHARS);
 val('C_DIGIT', bigDigit0);
-for (const n of ['panel', 'joy_base', 'joy_knob', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'btn_orbit', 'btn_orbit_on', 'btn_slow', 'btn_slow_on', 'btn_beam', 'btn_beam_on', 'btn_gate', 'btn_gate_on', 'sky_orbit', 'grass_orbit', 'minimap', 'bigmap', 'title', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
+for (const n of ['tacho', 'joy_base', 'joy_knob', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'btn_orbit', 'btn_orbit_on', 'btn_slow', 'btn_slow_on', 'btn_beam', 'btn_beam_on', 'btn_gate', 'btn_gate_on', 'btn_menu', 'sky_orbit', 'ground_orbit_1', 'minimap_1', 'bigmap_1', 'menu', 'menu_sel', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
 val('MAP_PX', MAP_PX);
+val('TACHO_R', TACHO_R);
+val('C_SEG', num.seg_0);
+val('C_SEG_R', num.seg_R);
+val('SEG_ADV', SEG_ADV);
+val('DMG_R', DMG_R);
+val('DMG_SPAN', DMG_SPAN);
+val('DMG_SEGS', DMG_SEGS);
+// damage arc colours, bottom to top: green, yellow, red
+list('DMG_RGB', Array.from({ length: DMG_SEGS }, (_, k) => {
+  const t = k / (DMG_SEGS - 1);
+  const lerp = (a, b, u) => a.map((v, i) => Math.round(v + (b[i] - v) * u));
+  const c = t < 0.5 ? lerp([74, 211, 107], [242, 212, 74], t * 2) : lerp([242, 212, 74], [232, 64, 47], (t - 0.5) * 2);
+  return c[0] * 65536 + c[1] * 256 + c[2];
+}));
+val('CARD_DX', CARD_DX);
+val('CARD_Y', CARD_Y);
+val('CARD_W', CARD_W);
+val('CARD_H', CARD_H);
 val('MAP_BIG', MAP_BIG);
 val('SUN_X', SUN[0]);
 val('SUN_Y', SUN[1]);
@@ -524,4 +739,4 @@ fs.writeFileSync(path.join(GEN, 'data.js'), `// Generated by games/nobedrive/too
 fs.writeFileSync(path.join(GEN, 'costumes.js'), `// Generated by games/nobedrive/tools/gen-assets.mjs — do not edit by hand.\nexport const NOBE_COSTUMES = ${JSON.stringify(costumes).replace(/},{/g, '},\n  {')};\nexport const NOBE_BACKDROPS = ${JSON.stringify(backdrops)};\n`);
 const kb = (f) => (fs.statSync(f).size / 1024).toFixed(1);
 console.log(`${costumes.length} costumes, ${backdrops.length} backdrops; data.js ${kb(path.join(GEN, 'data.js'))} KB`);
-console.log(`truck: ${T.verts.length} vertices, ${T.quads.length} quads; world: ${W.flats.length} flats, ${W.solids.length} solids, ${W.trees.length} trees`);
+console.log(`truck: ${T.verts.length} vertices, ${T.quads.length} quads; ${MAPS.map((M, i) => `${MAP_NAMES[i]}: ${M.flats.length} flats, ${M.lines.length} lines, ${M.solids.length} solids, ${M.props.length} props`).join('; ')}`);

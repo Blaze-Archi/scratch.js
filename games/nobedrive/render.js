@@ -10,7 +10,7 @@
 //
 // The camera never rolls and keeps a fixed pitch per camera mode, so the sky and the grass are the
 // stage backdrop and the distant hills are a strip of 4 costumes that slides with the heading. On
-// top: the flat ground patches (roads, yards), painted road lines, then every object (solids, trees,
+// top: the flat ground patches (roads, yards), painted road lines, then every object (solids, props,
 // the truck) far to near from depth buckets (the painter's algorithm), then the HUD.
 
 const FOCAL = 343; // 70 degree field of view across the 480 px stage
@@ -22,10 +22,8 @@ const CLIP_X = 258;
 const CLIP_Y = 198;
 // draw distances: set by the quality level (setQuality); the game lowers it when frames run slow
 let quality = 2;
-let drawFar = 165; // solids fade out between fadeFrom and drawFar
-let fadeFrom = 120;
+let drawFar = 165; // solids (they fade out over the last quarter or so)
 let flatFar = 260; // ground patches
-let treeFar = 125;
 let lineFar = 110; // painted road lines
 const GATHER_EVERY = 6; // frames between rebuilding the list of things that could be in view
 const BUCKETS = 48;
@@ -50,28 +48,34 @@ let kx = 0;
 let ky = 0;
 let kz = 0;
 
-/** Quality 2: everything. 1: shorter draw distances, fewer trees and lines, no shadow.
- * 0: short distances, no trees, road lines or hills, only the truck's main outlines. */
+/** Quality 2: everything. 1: shorter draw distances, fewer props, lines and windows, no shadow.
+ * 0: short distances, few props, no road lines, windows or hills, only the truck's main outlines. */
 function setQuality(q) {
   quality = q;
   if (q >= 2) {
-    drawFar = 165;
-    fadeFrom = 120;
+    drawFar = 165 * farK;
     flatFar = 260;
-    treeFar = 125;
+    propK = 1;
     lineFar = 110;
+    decoFar = 95;
+    gridNear = 70;
+    gridFar = 190;
   } else if (q === 1) {
-    drawFar = 120;
-    fadeFrom = 85;
+    drawFar = 120 * farK;
     flatFar = 190;
-    treeFar = 75;
+    propK = 0.62;
     lineFar = 60;
+    decoFar = 50;
+    gridNear = 40;
+    gridFar = 120;
   } else {
-    drawFar = 85;
-    fadeFrom = 55;
+    drawFar = 85 * farK;
     flatFar = 140;
-    treeFar = 0;
+    propK = 0.35;
     lineFar = 0;
+    decoFar = 0;
+    gridNear = 0;
+    gridFar = 80;
   }
   gatherAt = -99;
 }
@@ -83,6 +87,8 @@ let nSolid = 0;
 let nTree = 0;
 let nTri = 0;
 let nClip = 0;
+let nDeco = 0;
+let dbgR = 0; // renderer profiling switches: 1 no flats, 2 no solids, 4 no decos, 8 no props, 16 no lines, 32 no truck
 let triBase = 2; // costume of angle 0 in the current colour set
 let triBaseS = 2; // ... in its small-triangle set
 let triRgb = 0; // the colour as a pen colour (tiny triangles are pen strokes) ...
@@ -902,6 +908,19 @@ function drawShadow() {
 }
 
 // ================================================================== the world
+// Two maps share the world lists (map 1 first): curMap picks the range of flats, the section of the
+// render grid and the big flats to look at.
+let curMap = 2;
+let rgBase = 0; // the map's first entry in RG_START (0-based)
+let fl0 = 0; // its flats: [fl0, fl1) (0-based)
+let fl1 = 0;
+let bf0 = 0; // its big flats: BIG_FLATS[bf0 .. bf1) (0-based)
+let bf1 = 0;
+let decoFar = 62; // windows and doors on buildings are drawn out to here
+let propK = 1; // props' draw distances are scaled by this
+let gridNear = 70; // Gridmap: fine grid lines out to here, the bold ones out to gridFar
+let gridFar = 190;
+let farK = 1; // the city's draw distances are a little shorter (it has much more in view)
 const wcx = []; // solid vertices in camera space and on the screen, cached per frame
 const wcy = [];
 const wcz = [];
@@ -913,28 +932,41 @@ const bhead = []; // depth buckets: linked lists of items to draw, far to near
 const bnext = [];
 const bcode = [];
 const bdepth = [];
-const seenF = []; // gather pass that last looked at each flat, line, solid and tree
+const seenF = []; // gather pass that last looked at each flat, line, solid and prop
 const seenL = [];
 const seenS = [];
-const seenT = [];
+const seenP = [];
 const keepF = []; // gather pass that kept each flat
 const gFlat = []; // things that could be in view (rebuilt every few frames); flats in world order
 const gLine = [];
 const gSolid = [];
-const gTree = [];
+const gProp = [];
+const pDown = []; // props: 1 = knocked over (lying the way it was pushed: pFallX, pFallY)
+const pFallX = [];
+const pFallY = [];
 let gatherNo = 0;
 let gatherAt = -99;
 let gatherYaw = 0;
 let gatherX = 0;
 let gatherY = 0;
 let truckDepth = 0;
-// the ground under the truck (for its shadow): the last flat drawn that holds it, else grass
+// the ground under the truck (for its shadow): the last flat drawn that holds it, else the bare ground
 let groundCos = 0;
 let groundHue = 53;
 let groundBright = -21;
 let groundRgb = 0x74ad4c;
 
-function worldRenderInit() {
+/** Get the renderer ready for map m (1 or 2). */
+function worldRenderInit(m) {
+  curMap = m;
+  farK = 1;
+  if (m === 2) farK = 0.88;
+  setQuality(quality);
+  rgBase = MAP_RG0[m - 1];
+  fl0 = MAP_FL0[m - 1];
+  fl1 = MAP_FL1[m - 1];
+  bf0 = MAP_BF0[m - 1];
+  bf1 = MAP_BF1[m - 1];
   wcx.length = 0;
   wcy.length = 0;
   wcz.length = 0;
@@ -956,7 +988,7 @@ function worldRenderInit() {
   seenF.length = 0;
   seenL.length = 0;
   seenS.length = 0;
-  seenT.length = 0;
+  seenP.length = 0;
   keepF.length = 0;
   for (let i = 0; i < FL_CX.length; i++) {
     seenF.push(-1);
@@ -964,7 +996,15 @@ function worldRenderInit() {
   }
   for (let i = 0; i < LN_AX.length; i++) seenL.push(-1);
   for (let i = 0; i < SO_CX.length; i++) seenS.push(-1);
-  for (let i = 0; i < TR_X.length; i++) seenT.push(-1);
+  pDown.length = 0;
+  pFallX.length = 0;
+  pFallY.length = 0;
+  for (let i = 0; i < PR_X.length; i++) {
+    seenP.push(-1);
+    pDown.push(0);
+    pFallX.push(0);
+    pFallY.push(0);
+  }
   gatherAt = -99;
 }
 
@@ -1075,11 +1115,31 @@ function drawFlat(f) {
   polyDraw();
 }
 
-function drawSolid(s, depth) {
+/** How far away solid s is still drawn: small things (parked cars, posts) and houses not as far. */
+function solidFar(s) {
+  if (SO_R[s] < 4.5) return drawFar * 0.38;
+  if (SO_R[s] < 10) return drawFar * 0.72;
+  return drawFar;
+}
+
+/** ... and flat f (patches in the grid, up to a block or two, only as far as the buildings on
+ * them; the big ones, not in the grid, go out to flatFar). */
+function flatFarOf(f) {
+  return Math.min(flatFar, drawFar);
+}
+
+function drawSolid(s) {
   nSolid++;
+  const far = solidFar(s);
+  const depth = (SO_CX[s] - camX) * cfx + (SO_CY[s] - camY) * cfy + (SO_CZ[s] - camZ) * cfz;
   let fade = 0;
-  if (depth > fadeFrom) fade = ((depth - fadeFrom) / (drawFar - fadeFrom)) * 90;
+  if (depth > far * 0.73) fade = ((depth - far * 0.73) / (far * 0.27)) * 90;
   setEffect('ghost', fade);
+  // windows: towers' (a few columns each) further out than lower buildings' (a grid of lines)
+  let dFar = decoFar;
+  if (SO_CZ[s] < 15) dFar = decoFar * 0.62;
+  const deco = depth < dFar && decoFar > 0 && dbgR % 8 < 4;
+  const decoAll = depth < dFar * 0.55; // floor lines too (else just the window columns)
   const f0 = SO_F0[s];
   for (let f = f0; f < f0 + SO_FN[s]; f++) {
     // faces that look at the camera
@@ -1092,6 +1152,23 @@ function drawSolid(s, depth) {
         const v = SFV[k - 1] - 1;
         wvert(v);
         ok += wok[v];
+      }
+      if (ok < end - k0) {
+        // not all on the screen: still fine if all in front and small enough for every triangle to
+        // fit a costume (its screen box; a corner behind the camera makes it huge)
+        let x0 = 9999;
+        let x1 = -9999;
+        let y0 = 9999;
+        let y1 = -9999;
+        for (let k = k0; k < end; k++) {
+          const v = SFV[k - 1] - 1;
+          if (wcz[v] < NEAR) x0 = -99999;
+          x0 = Math.min(x0, wsx[v]);
+          x1 = Math.max(x1, wsx[v]);
+          y0 = Math.min(y0, wsy[v]);
+          y1 = Math.max(y1, wsy[v]);
+        }
+        if ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) < 420000) ok = end - k0;
       }
       if (ok === end - k0) {
         const a = SFV[k0 - 1] - 1;
@@ -1108,23 +1185,43 @@ function drawSolid(s, depth) {
         }
         polyDraw();
       }
+      // windows and doors: pen lines on the face
+      if (deco && SF_DN[f - 1] > 0) {
+        const d0 = SF_D0[f - 1];
+        let d1 = d0 + SF_DNF[f - 1];
+        if (decoAll) d1 = d0 + SF_DN[f - 1];
+        for (let k = d0; k < d1; k++) {
+          nDeco++;
+          setPenColor(DL_RGB[k - 1]);
+          toCamera(DL_AX[k - 1], DL_AY[k - 1], DL_AZ[k - 1]);
+          const ax = kx;
+          const ay = ky;
+          const az = kz;
+          toCamera(DL_BX[k - 1], DL_BY[k - 1], DL_BZ[k - 1]);
+          line3(ax, ay, az, kx, ky, kz, DL_W[k - 1]);
+        }
+      }
     }
   }
   setEffect('ghost', 0);
 }
 
-function drawTree(t, depth) {
-  toCamera(TR_X[t], TR_Y[t], 0);
-  if (kz > 2) {
+/** A billboard prop (a tree, a lamp, a cone ...); one knocked over lies on its side. */
+function drawProp(t) {
+  toCamera(PR_X[t], PR_Y[t], 0);
+  if (kz > 1.2) {
     nTree++;
+    const far = PR_FAR[t] * propK;
     let fade = 0;
-    if (depth > treeFar - 30) fade = ((depth - treeFar + 30) / 30) * 90;
+    if (kz > far * 0.75) fade = ((kz - far * 0.75) / (far * 0.25)) * 90;
     setEffect('ghost', fade);
     switchCostume(C_BIG);
     goToXY((FOCAL * kx) / kz, (FOCAL * ky) / kz);
-    switchCostume(TR_COS[t]);
-    setSize((FOCAL * 100 * TR_S[t]) / (TREE_PXM * kz));
-    pointInDirection(90);
+    switchCostume(PR_COS[t]);
+    setSize((FOCAL * 100 * PR_S[t]) / (PROP_PXM * kz));
+    if (pDown[t] === 0) pointInDirection(90);
+    else if (pFallX[t] * crx + pFallY[t] * cry > 0) pointInDirection(174);
+    else pointInDirection(6);
     stamp();
     drawCalls++;
     setEffect('ghost', 0);
@@ -1151,6 +1248,80 @@ function drawHills() {
   }
 }
 
+// ------------------------------------------------------------------ the Gridmap's ground grid
+// Lines every 10 m near the camera and every 50 m further out, each clipped to the view (in camera
+// space, Liang-Barsky) and drawn in pieces whose depth at most doubles, so the pen width stays right.
+let lbT0 = 0;
+let lbT1 = 1;
+
+/** Clip the parameter range [lbT0, lbT1] to p t <= q. */
+function lbClip(p, q) {
+  if (p === 0) {
+    if (q < 0) lbT1 = -1;
+  } else {
+    const r = q / p;
+    if (p < 0) {
+      if (r > lbT0) lbT0 = r;
+    } else if (r < lbT1) lbT1 = r;
+  }
+}
+
+function gridLine(ax, ay, bx, by, far, w) {
+  toCamera(ax, ay, 0.03);
+  const x0 = kx;
+  const y0 = ky;
+  const z0 = kz;
+  toCamera(bx, by, 0.03);
+  const dx = kx - x0;
+  const dy = ky - y0;
+  const dz = kz - z0;
+  lbT0 = 0;
+  lbT1 = 1;
+  lbClip(0 - dz, z0 - NEAR - 0.2);
+  lbClip(dz, far - z0);
+  lbClip(dx - 0.8 * dz, 0.8 * z0 - x0);
+  lbClip(0 - dx - 0.8 * dz, 0.8 * z0 + x0);
+  lbClip(0 - dy - 0.56 * dz, y0 + 0.56 * z0);
+  let ta = lbT0;
+  while (ta < lbT1 - 0.0001) {
+    const za = z0 + dz * ta;
+    let tb = lbT1;
+    if (dz > 0.001) tb = Math.min(lbT1, (za * 2.2 - z0) / dz);
+    else if (dz < -0.001) tb = Math.min(lbT1, (za / 2.2 - z0) / dz);
+    line3(x0 + dx * ta, y0 + dy * ta, za, x0 + dx * tb, y0 + dy * tb, z0 + dz * tb, w);
+    ta = tb;
+  }
+}
+
+/** Grid lines every `step` metres out to `far` (skipping the bold lines when `fine`). */
+function gridLines(step, far, w, fine) {
+  const sy = sind(camYaw);
+  const cy2 = cosd(camYaw);
+  const fx = camX + sy * far;
+  const fy = camY + cy2 * far;
+  const wx = cy2 * far;
+  const wy = 0 - sy * far;
+  const x0 = Math.max(0 - MAP_LIMIT, Math.min(camX, Math.min(fx - wx, fx + wx)));
+  const x1 = Math.min(MAP_LIMIT, Math.max(camX, Math.max(fx - wx, fx + wx)));
+  const y0 = Math.max(0 - MAP_LIMIT, Math.min(camY, Math.min(fy - wy, fy + wy)));
+  const y1 = Math.min(MAP_LIMIT, Math.max(camY, Math.max(fy - wy, fy + wy)));
+  for (let g = Math.ceil(x0 / step) * step; g <= x1; g += step) {
+    if (!fine || g % 50 !== 0) gridLine(g, y0, g, y1, far, w);
+  }
+  for (let g = Math.ceil(y0 / step) * step; g <= y1; g += step) {
+    if (!fine || g % 50 !== 0) gridLine(x0, g, x1, g, far, w);
+  }
+}
+
+function drawGrid() {
+  if (gridNear > 0) {
+    setPenColor(rgb(136, 141, 132));
+    gridLines(10, gridNear, 0.07, true);
+  }
+  setPenColor(rgb(232, 234, 226));
+  gridLines(50, gridFar, 0.16, false);
+}
+
 /** Rebuild the lists of things that could be in view: the grid cells in a wedge a little wider
  * than the view, and in them what is within its kind's distance (they stay good for a few frames). */
 function gatherView() {
@@ -1162,8 +1333,8 @@ function gatherView() {
   gFlat.length = 0;
   gLine.length = 0;
   gSolid.length = 0;
-  gTree.length = 0;
-  const far = flatFar + 20;
+  gProp.length = 0;
+  const far = drawFar + 25;
   const sy = sind(camYaw);
   const cy2 = cosd(camYaw);
   const fx = camX + sy * far;
@@ -1185,14 +1356,21 @@ function gatherView() {
       const my = RG_X0 + (r + 0.5) * RG_CELL - camY;
       const d = mx * sy + my * cy2;
       if (d > 0 - half && d < far + half && Math.abs(mx * cy2 - my * sy) < d + half * 1.5) {
-        const cell = r * RG_N + c;
-        for (let j = RG_START[cell]; j < RG_START[cell + 1]; j++) {
+        const cell = rgBase + r * RG_N + c;
+        // a cell lists its flats, then lines, solids and props: stop at the first kind it is too far for
+        let stop = 50000;
+        if (d - half > drawFar + 20) stop = 30000;
+        if (d - half > lineFar + 20 && d - half > drawFar + 20) stop = 20000;
+        if (d - half > 145 * propK && stop > 40000) stop = 40000;
+        const end = RG_START[cell + 1];
+        for (let j = RG_START[cell]; j < end; j++) {
           const code = RG_ITEM[j - 1];
-          if (code < 20000) {
+          if (code >= stop) j = end;
+          else if (code < 20000) {
             const i = code - 10001;
             if (seenF[i] !== gatherNo) {
               seenF[i] = gatherNo;
-              if ((FL_CX[i] - camX) * sy + (FL_CY[i] - camY) * cy2 < flatFar + 20 + FL_R[i]) keepF[i] = gatherNo;
+              if ((FL_CX[i] - camX) * sy + (FL_CY[i] - camY) * cy2 < flatFarOf(i) + 20 + FL_R[i]) keepF[i] = gatherNo;
             }
           } else if (code < 30000) {
             const i = code - 20001;
@@ -1200,7 +1378,9 @@ function gatherView() {
               seenL[i] = gatherNo;
               const lx = (LN_AX[i] + LN_BX[i]) / 2 - camX;
               const ly = (LN_AY[i] + LN_BY[i]) / 2 - camY;
-              if (lx * lx + ly * ly < (lineFar + 20 + LN_R[i]) * (lineFar + 20 + LN_R[i])) gLine.push(i);
+              let lf = lineFar + 20 + LN_R[i];
+              if (LN_DET[i] > 0) lf = lineFar * 0.42 + 12 + LN_R[i];
+              if (lx * lx + ly * ly < lf * lf) gLine.push(i);
             }
           } else if (code < 40000) {
             const i = code - 30001;
@@ -1208,15 +1388,17 @@ function gatherView() {
               seenS[i] = gatherNo;
               const ox2 = SO_CX[i] - camX;
               const oy2 = SO_CY[i] - camY;
-              if (ox2 * ox2 + oy2 * oy2 < (drawFar + 20 + SO_R[i]) * (drawFar + 20 + SO_R[i])) gSolid.push(i);
+              const sf = solidFar(i) + 20 + SO_R[i];
+              if (ox2 * ox2 + oy2 * oy2 < sf * sf) gSolid.push(i);
             }
           } else {
             const i = code - 40001;
-            if (seenT[i] !== gatherNo) {
-              seenT[i] = gatherNo;
-              const ox2 = TR_X[i] - camX;
-              const oy2 = TR_Y[i] - camY;
-              if (ox2 * ox2 + oy2 * oy2 < (treeFar + 20) * (treeFar + 20)) gTree.push(i);
+            if (seenP[i] !== gatherNo) {
+              seenP[i] = gatherNo;
+              const ox2 = PR_X[i] - camX;
+              const oy2 = PR_Y[i] - camY;
+              const pf = PR_FAR[i] * propK + 15;
+              if (ox2 * ox2 + oy2 * oy2 < pf * pf) gProp.push(i);
             }
           }
         }
@@ -1224,7 +1406,7 @@ function gatherView() {
     }
   }
   // overlapping patches (a road across a yard) must always go in the same order, or they flicker
-  for (let i = 0; i < FL_CX.length; i++) {
+  for (let i = fl0; i < fl1; i++) {
     if (keepF[i] === gatherNo) gFlat.push(i);
   }
 }
@@ -1236,6 +1418,7 @@ function drawWorld() {
   nTree = 0;
   nTri = 0;
   nClip = 0;
+  nDeco = 0;
   // the lists of what could be in view go stale as the camera moves and turns
   let turn = camYaw - gatherYaw;
   turn = ((turn % 360) + 540) % 360 - 180;
@@ -1244,23 +1427,32 @@ function drawWorld() {
   bnext.length = 0;
   bdepth.length = 0;
   for (let b = 0; b < BUCKETS; b++) bhead[b] = 0;
-  groundCos = C_TRI_PASTEL; // grass, unless a patch under the truck is drawn
-  groundHue = 53;
-  groundBright = -21;
-  groundRgb = 0x74ad4c;
+  // the bare ground, unless a patch under the truck is drawn
+  groundCos = MAP_GCOS[curMap - 1];
+  groundHue = MAP_GHUE[curMap - 1];
+  groundBright = MAP_GBRIGHT[curMap - 1];
+  groundRgb = MAP_GRGB[curMap - 1];
+  if (curMap === 1) drawGrid();
   // ground patches (the big ones are always checked), then the painted lines on them
-  for (let k = 0; k < BIG_FLATS.length; k++) {
+  for (let k = bf0; k < bf1 && dbgR % 2 < 1; k++) {
     const i = BIG_FLATS[k] - 1;
     if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], flatFar)) drawFlat(i);
   }
-  for (let k = 0; k < gFlat.length; k++) {
+  for (let k = 0; k < gFlat.length && dbgR % 2 < 1; k++) {
     const i = gFlat[k];
-    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], flatFar)) drawFlat(i);
+    if (inView(FL_CX[i], FL_CY[i], 0, FL_R[i], flatFarOf(i))) drawFlat(i);
   }
-  setPenColor(rgb(242, 212, 74));
-  for (let k = 0; k < gLine.length && lineFar > 0; k++) {
+  let pen = -1;
+  const detFar = lineFar * 0.42;
+  for (let k = 0; k < gLine.length && lineFar > 0 && dbgR % 32 < 16; k++) {
     const i = gLine[k];
-    if (inView((LN_AX[i] + LN_BX[i]) / 2, (LN_AY[i] + LN_BY[i]) / 2, 0, LN_R[i], lineFar)) {
+    let far = lineFar;
+    if (LN_DET[i] > 0) far = detFar;
+    if (inView((LN_AX[i] + LN_BX[i]) / 2, (LN_AY[i] + LN_BY[i]) / 2, 0, LN_R[i], far)) {
+      if (LN_RGB[i] !== pen) {
+        pen = LN_RGB[i];
+        setPenColor(pen);
+      }
       toCamera(LN_AX[i], LN_AY[i], 0.04);
       const ax = kx;
       const ay = ky;
@@ -1270,14 +1462,17 @@ function drawWorld() {
     }
   }
   if (quality > 0) drawShadow();
-  // solids, trees and the truck by depth
+  // solids, props and the truck by depth
   toCamera(carX, carY, carZ + 0.5);
   truckDepth = kz;
-  for (let k = 0; k < gSolid.length; k++) {
+  for (let k = 0; k < gSolid.length && dbgR % 4 < 2; k++) {
     const i = gSolid[k];
-    if (inView(SO_CX[i], SO_CY[i], SO_CZ[i], SO_R[i], drawFar)) {
-      // ramps and hills go behind things standing on them
+    // (its centre past the draw distance: faded out all but completely)
+    if (inView(SO_CX[i], SO_CY[i], SO_CZ[i], SO_R[i], solidFar(i)) && kz < solidFar(i)) {
+      // ramps and hills go behind things standing on them; buildings sort by their far end (a car
+      // parked in front of a long building is drawn after it)
       let z = kz + SO_FLAT[i] * SO_R[i] * 0.8;
+      z += (Math.abs(SO_K1X[i] * cfx + SO_K1Y[i] * cfy) + Math.abs(SO_K2X[i] * cfx + SO_K2Y[i] * cfy)) * 0.9;
       // next to the truck, its faces' planes say which of the two is in front
       const dx = SO_CX[i] - carX;
       const dy = SO_CY[i] - carY;
@@ -1288,20 +1483,20 @@ function drawWorld() {
       queueItem(30001 + i, z);
     }
   }
-  for (let k = 0; k < gTree.length && treeFar > 0; k++) {
-    const i = gTree[k];
-    if (inView(TR_X[i], TR_Y[i], 5, 6, treeFar)) queueItem(40001 + i, kz);
+  for (let k = 0; k < gProp.length && propK > 0 && dbgR % 16 < 8; k++) {
+    const i = gProp[k];
+    if (inView(PR_X[i], PR_Y[i], PR_H[i] * 0.5, PR_H[i] * 0.5 + 1, PR_FAR[i] * propK)) queueItem(40001 + i, kz);
   }
-  queueItem(1, truckDepth);
+  if (dbgR % 64 < 32) queueItem(1, truckDepth);
   for (let b = BUCKETS - 1; b >= 0; b--) {
     let k = bhead[b];
     while (k > 0) {
       const code = bcode[k - 1];
       if (code === 1) drawTruck();
-      else if (code < 40000) drawSolid(code - 30001, b * BUCKET_M);
+      else if (code < 40000) drawSolid(code - 30001);
       else {
         clearEffects();
-        drawTree(code - 40001, b * BUCKET_M);
+        drawProp(code - 40001);
       }
       k = bnext[k - 1];
     }
