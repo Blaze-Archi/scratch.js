@@ -315,13 +315,13 @@ function wallDeco(o, f) {
       decoLine(f, a, b, t(m), t(m), zLo, zHi, cw, st.win);
     }
     const wallC = faceRgb(f);
-    decoLine(f, a, b, t(0.7), t(W - 0.7), zLo - cw * 0.27, zLo - cw * 0.27, cw * 0.56, wallC);
-    decoLine(f, a, b, t(0.7), t(W - 0.7), zHi + cw * 0.27, zHi + cw * 0.27, cw * 0.56, wallC);
+    decoLine(f, a, b, t(0.7), t(W - 0.7), zLo - cw * 0.27, zLo - cw * 0.27, cw * 0.56, wallC, true);
+    decoLine(f, a, b, t(0.7), t(W - 0.7), zHi + cw * 0.27, zHi + cw * 0.27, cw * 0.56, wallC, true);
     // the lobby: a glass band along the ground floor, its ends squared off too
     if (st.lobby) {
       decoLine(f, a, b, t(2.6), t(W - 2.6), 2.1, 2.1, 2.6, st.lobby);
-      decoLine(f, a, b, t(1.95), t(1.95), 1.0, 3.2, 1.3, wallC);
-      decoLine(f, a, b, t(W - 1.95), t(W - 1.95), 1.0, 3.2, 1.3, wallC);
+      decoLine(f, a, b, t(1.95), t(1.95), 1.0, 3.2, 1.3, wallC, true);
+      decoLine(f, a, b, t(W - 1.95), t(W - 1.95), 1.0, 3.2, 1.3, wallC, true);
     }
   } else if (st.kind === 'block') {
     // a grid of windows: window columns, cut into storeys by lines in the wall's own colour

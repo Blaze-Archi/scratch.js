@@ -128,6 +128,18 @@ const wfy = [];
 const wpush = []; // engine push per substep (metres)
 const wbrake = []; // brake: most forward motion removed per substep (metres)
 const wgrip = []; // share of the sideways motion removed per substep
+// wheels that came off (their arms snapped or their spring tore): they roll on their own and, once
+// slow, fall over; the axle they had when they came off (unit vector), how far over they are (0..1)
+const woff = [];
+const wax = [];
+const way = [];
+const waz = [];
+const wfall = [];
+const wrad0 = [];
+const wtorn = []; // frames running the hub has been out of place
+let wheelsLost = 0;
+const WHEEL_TORN = 0.6;
+let suspHit = false; // an arm snapped or a spring tore this frame: check the wheels
 
 // ------------------------------------------------------------------ the car's frame (once per frame)
 let fwdX = 0;
@@ -244,6 +256,15 @@ function clearCar() {
   wpush.length = 0;
   wbrake.length = 0;
   wgrip.length = 0;
+  woff.length = 0;
+  wax.length = 0;
+  way.length = 0;
+  waz.length = 0;
+  wfall.length = 0;
+  wrad0.length = 0;
+  wtorn.length = 0;
+  wheelsLost = 0;
+  suspHit = false;
   partCount = 0;
   linkCount = 0;
   la.length = 0;
@@ -472,6 +493,13 @@ function addWheel(node, steers, driven, radius, grip) {
   wpush.push(0);
   wbrake.push(0);
   wgrip.push(1);
+  woff.push(0);
+  wax.push(1);
+  way.push(0);
+  waz.push(0);
+  wfall.push(0);
+  wrad0.push(radius);
+  wtorn.push(0);
   wheelCount++;
 }
 
@@ -576,7 +604,12 @@ function wheelControls() {
     let x = fwdX;
     let y = fwdY;
     let z = fwdZ;
-    if (wsteer[w] === 1) {
+    if (woff[w] === 1) {
+      // a loose wheel rolls across its own axle
+      x = 0 - way[w];
+      y = wax[w];
+      z = 0;
+    } else if (wsteer[w] === 1) {
       x = fwdX * c + rgtX * s;
       y = fwdY * c + rgtY * s;
       z = fwdZ * c + rgtZ * s;
@@ -596,6 +629,11 @@ function wheelControls() {
     if (handbrake && wsteer[w] === 0) {
       wbrake[w] = 1;
       wgrip[w] = 0.25;
+    }
+    if (woff[w] === 1) {
+      // rolling on its own: a little rolling drag; lying flat: it scrubs to a stop
+      wbrake[w] = 1.2 * h2;
+      if (wfall[w] > 0.4) wbrake[w] = 1;
     }
     wtouch[w] = 0;
     wspin[w] = 0;
@@ -633,11 +671,20 @@ function solveSprings() {
       // push (metres, shared by mass): spring and damper (from the change in length since the
       // end of the last substep), then the bump stop and droop limit, which are rigid
       let j = ((d - slast[i]) * sch[i] - (sl[i] - d) * skh[i]) * sww[i];
-      if (d < smin[i]) j += d - smin[i];
-      else if (d > smax[i]) {
+      if (d < smin[i]) {
+        j += d - smin[i];
+        // the hub crushed far into the body: the mount gives way (the wheel comes off)
+        if (d < smin[i] * 0.55) {
+          salive[i] = 0;
+          suspHit = true;
+        }
+      } else if (d > smax[i]) {
         j += d - smax[i];
         // a spring torn far past its droop limit lets go (the wheel comes off)
-        if (d > smax[i] * 1.6) salive[i] = 0;
+        if (d > smax[i] * 1.6) {
+          salive[i] = 0;
+          suspHit = true;
+        }
       }
       j /= d;
       const fh = j * swh[i];
@@ -750,6 +797,7 @@ function swapBeams(i, j) {
 function snapBeam(i) {
   let k = i;
   if (k < armCount) {
+    suspHit = true;
     swapBeams(k, armCount - 1);
     k = armCount - 1;
     armCount--;
@@ -1133,11 +1181,22 @@ function gatherSolids() {
   candCount = 0;
   cand.length = 0;
   gatherId++;
-  const reach = 4 + Math.sqrt(carVX * carVX + carVY * carVY + carVZ * carVZ) / 30;
-  const c0 = Math.floor((carX - reach - gridX0) / CELL);
-  const c1 = Math.floor((carX + reach - gridX0) / CELL);
-  const r0 = Math.floor((carY - reach - gridY0) / CELL);
-  const r1 = Math.floor((carY + reach - gridY0) / CELL);
+  gatherAround(carX, carY, carZ, 4 + Math.sqrt(carVX * carVX + carVY * carVY + carVZ * carVZ) / 30);
+  // and round each wheel that came off (it may have rolled away)
+  for (let w = 0; w < wheelCount; w++) {
+    if (woff[w] === 1) {
+      const k = wnode[w] - 1;
+      gatherAround(px[k], py[k], pz[k], 2.5);
+    }
+  }
+}
+
+/** Add the solids within `reach` of (x, y, z) to the candidates (once each per gather). */
+function gatherAround(x, y, z, reach) {
+  const c0 = Math.floor((x - reach - gridX0) / CELL);
+  const c1 = Math.floor((x + reach - gridX0) / CELL);
+  const r0 = Math.floor((y - reach - gridY0) / CELL);
+  const r1 = Math.floor((y + reach - gridY0) / CELL);
   for (let r = r0; r <= r1; r++) {
     if (r >= 0 && r < gridH) {
       for (let c = c0; c <= c1; c++) {
@@ -1147,13 +1206,13 @@ function gatherSolids() {
             const s = cellSolid[j];
             if (smark[s - 1] !== gatherId) {
               smark[s - 1] = gatherId;
-              const dx = scx[s - 1] - carX;
-              const dy = scy[s - 1] - carY;
-              const dz = scz[s - 1] - carZ;
+              const dx = scx[s - 1] - x;
+              const dy = scy[s - 1] - y;
+              const dz = scz[s - 1] - z;
               const rr = scr[s - 1] + reach;
               if (dx * dx + dy * dy + dz * dz < rr * rr) {
                 // close enough to the solid itself (not just its bounding sphere)?
-                if (solidDistance(s, carX, carY, carZ) < reach) {
+                if (solidDistance(s, x, y, z) < reach) {
                   cand.push(s);
                   candCount++;
                 }
@@ -1183,6 +1242,91 @@ function bodyNear() {
     }
   }
   return false;
+}
+
+// ================================================================== wheels coming off
+
+/** A wheel comes off when it has no spring or no arm left, or (while the body is bending) when its
+ * hub has been knocked more than WHEEL_TORN metres from its place in the truck's frame: then the
+ * suspension is wrecked and only bent metal would still hold it. Loose wheels that have slowed down
+ * fall over (their axle tips up, they sink to a tyre's half width). */
+function checkWheels() {
+  if (!rigid) {
+    carFrame(); // (where the body is now, after this frame's step)
+    for (let w = 0; w < wheelCount; w++) {
+      if (woff[w] === 0) {
+        const h = wnode[w] - 1;
+        const dx = px[h] - carX;
+        const dy = py[h] - carY;
+        const dz = pz[h] - carZ;
+        const lx = dx * rgtX + dy * rgtY + dz * rgtZ - VN_X[h];
+        const ly = dx * fwdX + dy * fwdY + dz * fwdZ - VN_Y[h];
+        const lz = dx * upX + dy * upY + dz * upZ - (VN_Z[h] - TRUCK_OZ);
+        // (for a few frames running: in the moment of a crash the frame itself lurches)
+        if (lx * lx + ly * ly + lz * lz > WHEEL_TORN * WHEEL_TORN) {
+          wtorn[w]++;
+          if (wtorn[w] >= 6) detachWheel(w);
+        } else wtorn[w] = 0;
+      }
+    }
+  }
+  if (suspHit) {
+    suspHit = false;
+    for (let w = 0; w < wheelCount; w++) {
+      if (woff[w] === 0) {
+        const h = wnode[w];
+        let spring = false;
+        for (let i = 0; i < springCount; i++) {
+          if (sa[i] === h && salive[i] === 1) spring = true;
+        }
+        let arms = 0;
+        for (let b = 0; b < armCount; b++) {
+          if (ba[b] === h || bb[b] === h) arms++;
+        }
+        if (!spring || arms === 0) detachWheel(w);
+      }
+    }
+  }
+  for (let w = 0; w < wheelCount; w++) {
+    if (woff[w] === 1 && wfall[w] < 1) {
+      const k = wnode[w] - 1;
+      const v = Math.sqrt((px[k] - qx[k]) * (px[k] - qx[k]) + (py[k] - qy[k]) * (py[k] - qy[k])) / hstep;
+      if (wfall[w] > 0 || (v < 1.5 && wtouch[w] > 0)) {
+        wfall[w] = Math.min(1, wfall[w] + 0.06);
+        wrad[w] = wrad0[w] - (wrad0[w] - 0.15) * wfall[w];
+      }
+    }
+  }
+}
+
+/** Wheel w comes off: its spring and remaining arms let go; it keeps its axle as it was. */
+function detachWheel(w) {
+  const h = wnode[w];
+  let ax = rgtX;
+  let ay = rgtY;
+  let az = rgtZ;
+  if (wsteer[w] === 1) {
+    const c = cosd(steerAngle);
+    const s = sind(steerAngle);
+    ax = rgtX * c - fwdX * s;
+    ay = rgtY * c - fwdY * s;
+    az = rgtZ * c - fwdZ * s;
+  }
+  const l = Math.sqrt(ax * ax + ay * ay + az * az) + 0.000001;
+  wax[w] = ax / l;
+  way[w] = ay / l;
+  waz[w] = az / l;
+  woff[w] = 1;
+  wdrive[w] = 0;
+  wsteer[w] = 0;
+  for (let i = 0; i < springCount; i++) {
+    if (sa[i] === h) salive[i] = 0;
+  }
+  for (let b = armCount - 1; b >= 0; b--) {
+    if (ba[b] === h || bb[b] === h) snapBeam(b);
+  }
+  suspHit = false;
+  wheelsLost++;
 }
 
 // ================================================================== one frame
@@ -1242,6 +1386,7 @@ function stepPhysics() {
     }
     placeShape(matchCount, bodyCount);
   }
+  checkWheels();
   // parts: solved in nobe mode and while something is loose; else they ride on the rigid body
   if (!rigid || gateOpen || boltsTorn > 0 || partSettle > 0) {
     partStep();

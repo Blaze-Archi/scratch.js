@@ -107,7 +107,7 @@ export const BEAM_TYPES = {
   frame: { yieldAt: 0.08, breakAt: 0.5 },
   panel: { yieldAt: 0.06, breakAt: 0.55 },
   roof: { yieldAt: 0.04, breakAt: 0.6 },
-  arm: { yieldAt: 0.12, breakAt: 0.5 },
+  arm: { yieldAt: 0.12, breakAt: 0.3 },
 };
 
 const ring = (a, b, c, d, t) => [[a, b, t], [c, d, t], [a, c, t], [b, d, t], [a, d, t], [b, c, t]];

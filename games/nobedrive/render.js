@@ -338,7 +338,7 @@ function line3(ax, ay, az, bx, by, bz, width) {
       y1 += (y0 - y1) * t;
       z1 = NEAR;
     }
-    setPenSize((FOCAL * width * 2) / (z0 + z1) + 0.6);
+    setPenSize(Math.min(70, (FOCAL * width * 2) / (z0 + z1) + 0.6));
     switchCostume(C_BIG);
     goToXY((FOCAL * x0) / z0, (FOCAL * y0) / z0);
     penDown();
@@ -749,7 +749,17 @@ function drawWheel(w) {
       ay = rgtY;
       az = rgtZ;
     }
-    if (VW_STEER[w] === 1) {
+    if (woff[w] === 1) {
+      // a loose wheel: its own axle, tipping up as it falls over
+      const f = wfall[w];
+      ax = wax[w] * (1 - f);
+      ay = way[w] * (1 - f);
+      az = waz[w] * (1 - f) + f;
+      const l = Math.sqrt(ax * ax + ay * ay + az * az) + 0.000001;
+      ax /= l;
+      ay /= l;
+      az /= l;
+    } else if (VW_STEER[w] === 1) {
       const c = cosd(steerAngle);
       const s = sind(steerAngle);
       let fx = mfx;
@@ -799,14 +809,16 @@ function drawTruck() {
   if (beamView === 2) {
     // beams only (and the wheels)
     clearEffects();
-    for (let w = 0; w < wheelCount; w++) drawWheel(w);
+    for (let w = 0; w < wheelCount; w++) {
+      if (woff[w] === 0) drawWheel(w);
+    }
     drawBeams();
     return;
   }
   drawGroup(0); // underside
   clearEffects();
   for (let w = 0; w < wheelCount; w++) {
-    if (!(sideView && VW_SIDE[w] === nearSide)) drawWheel(w);
+    if (woff[w] === 0 && !(sideView && VW_SIDE[w] === nearSide)) drawWheel(w);
   }
   drawGroup(1); // bed
   drawGroup(2); // sides and their lamps
@@ -816,7 +828,7 @@ function drawTruck() {
     // seen from the side, the near wheels stand in front of the body
     clearEffects();
     for (let w = 0; w < wheelCount; w++) {
-      if (VW_SIDE[w] === nearSide) drawWheel(w);
+      if (woff[w] === 0 && VW_SIDE[w] === nearSide) drawWheel(w);
     }
   }
   drawGroup(5); // cab and hood
@@ -1198,7 +1210,8 @@ function drawSolid(s) {
           const ay = ky;
           const az = kz;
           toCamera(DL_BX[k - 1], DL_BY[k - 1], DL_BZ[k - 1]);
-          line3(ax, ay, az, kx, ky, kz, DL_W[k - 1]);
+          // (not right up against the camera, where a window would be a blob filling the screen)
+          if (az > 2.5 && kz > 2.5) line3(ax, ay, az, kx, ky, kz, DL_W[k - 1]);
         }
       }
     }
@@ -1487,13 +1500,26 @@ function drawWorld() {
     const i = gProp[k];
     if (inView(PR_X[i], PR_Y[i], PR_H[i] * 0.5, PR_H[i] * 0.5 + 1, PR_FAR[i] * propK)) queueItem(40001 + i, kz);
   }
-  if (dbgR % 64 < 32) queueItem(1, truckDepth);
+  if (dbgR % 64 < 32) {
+    queueItem(1, truckDepth);
+    // wheels that came off are things of their own (codes 2-5)
+    for (let w = 0; w < wheelCount; w++) {
+      if (woff[w] === 1) {
+        const k = VW_N[w];
+        toCamera(px[k], py[k], pz[k]);
+        if (kz > 1) queueItem(2 + w, kz);
+      }
+    }
+  }
   for (let b = BUCKETS - 1; b >= 0; b--) {
     let k = bhead[b];
     while (k > 0) {
       const code = bcode[k - 1];
       if (code === 1) drawTruck();
-      else if (code < 40000) drawSolid(code - 30001);
+      else if (code < 10) {
+        clearEffects();
+        drawWheel(code - 2);
+      } else if (code < 40000) drawSolid(code - 30001);
       else {
         clearEffects();
         drawProp(code - 40001);

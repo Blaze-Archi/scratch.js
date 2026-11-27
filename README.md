@@ -577,7 +577,7 @@ node test/sim-rattle.mjs dist/RattleRun.sb3 "m:0:0@3,m:-138:100@8,m:150:-100@20-
   <img src="docs/nobedrive-site.png" width="400" alt="The industrial yard: sheds and stacked containers">
   <img src="docs/nobedrive-grid.png" width="400" alt="The Gridmap test ground">
   <img src="docs/nobedrive-tacho.png" width="400" alt="The tachometer with seven-segment speed and gear, and the damage arc">
-  <img src="docs/nobedrive-crash.png" width="400" alt="After a crash into the test block: folded hood, open tailgate, bumper on the ground">
+  <img src="docs/nobedrive-crash.png" width="400" alt="After a 130 km/h crash into the test block: the front crushed, both front wheels torn off">
   <img src="docs/nobedrive-beams.png" width="400" alt="Beam view after the crash: bent beams in red">
   <img src="docs/nobedrive-touch.png" width="400" alt="Touch joystick and buttons">
   <img src="docs/nobedrive-thumbnail.png" width="400" alt="The project thumbnail">
@@ -607,7 +607,7 @@ the camera circles the truck.
 | B | beam view: beams over the truck, beams only, off |
 | G | drop or shut the tailgate |
 | Q / E | turn the camera 45° round the truck |
-| M | full map |
+| M | full map (the minimap in the corner shows the 200 m round the truck) |
 | P | pause and help |
 
 On a touch screen you drive with a **joystick**: put your finger down anywhere on the lower part of the
@@ -671,9 +671,21 @@ Both maps are 940 m squares with a low wall round the edge. Number keys jump to 
   * the tailgate hinges on the tail frame, is held shut by latches (G, or a hard hit, opens them) and
     hangs level on its cables;
   * a bumper can lose a corner and dangle, or come off and lie on the road.
+* **Wheels come off.** A wheel is torn off when:
+  * it has lost its spring or both its arms. A spring tears when stretched far past its droop limit, or
+    when the hub is crushed far into the body;
+  * or, while the body is bending, its hub has stayed more than 0.6 m from its place in the truck's frame
+    for 6 frames. That means the suspension is wrecked.
+
+  A loose wheel loses its spring and its arms, and stops driving and steering. It rolls on along its own
+  heading, slows, tips over and lies flat. It still meets the ground and the walls near it. The truck
+  drives on with the wheels it has left, scraping where one is missing.
   Parts are solved once a frame against the body (the body does not feel them: they are light), and
   ride on the rigid body while nothing is loose.
 * **Slow motion** shortens the time step (velocities are kept, as when the substep count changes).
+* **The camera** stays out of solids. The line from the truck out to the camera is tested at five points,
+  and the camera stops short of the first one inside a solid (a wall it crashed into, a building it backed
+  up to). It comes in at once and eases back out.
 * **The world** is made of convex solids (boxes, houses, cars, ramps, tables, walls) and flats. The
   physics only tests the solids found through a 32 m grid near the truck. Props that fall over are found
   through a second grid and are not solid: hitting one only drags the truck back a little.
@@ -705,11 +717,20 @@ Both maps are 940 m squares with a low wall round the edge. Number keys jump to 
   * Ground patches always go in the same order. The truck's shadow is solid, in a darker shade of the
     ground under it.
 * **Windows and doors** are pen lines drawn on a building's face right after the face itself. They only
-  go on faces that look out into the street.
+  go on faces that look out into the street, and not within 2.5 m of the camera, where one would be a
+  blob filling the screen.
   * Towers get full-height window columns: a vertical line keeps its width right in perspective.
   * Flats and shops get columns cut into windows by lines in the wall's own lit colour, but only up close.
   * Round pen ends are squared off the same way.
   * Houses get windows and a door, sheds get roller doors, and container stacks get their seams.
+* **The minimap** is drawn with the pen, because Scratch cannot clip a stamp to a window. It shows the
+  200 m round the truck, north up, and scrolls as the truck drives.
+  * Each ground patch and bigger solid is a rectangle filled with pen strokes up to 10 px thick, cut to
+    the window. A frame over the window's edge hides the round ends of strokes cut off there.
+  * Rectangles come from the map's 64 m grid. Each cell lists ground patches before what stands on them,
+    so drawing cell by cell keeps the layers right.
+  * The list of rectangles near the truck is rebuilt every 8 frames. The truck is an arrow pointing its
+    way.
 * **Props** (trees, lamps, traffic lights, signs, cones ...) are billboard costumes with the base at the
   rotation centre, each with its own draw distance; one that has been knocked over is turned on its side.
 * **The Gridmap's grid** is pen lines clipped to the view (Liang–Barsky in camera space) and cut into
@@ -727,6 +748,7 @@ while driving.
 | Gridmap | 56–80k | | |
 | City, suburbs, park, stadium, industry | 90–130k | | |
 | City, downtown and midtown avenues | 140–165k | 100–120k | 70–95k |
+| (of which the minimap) | 3–9k | | |
 | The old single map's main street (for comparison) | 83k | | |
 
 In the Scratch editor in the cloud container these were measured on (software graphics), the Gridmap holds

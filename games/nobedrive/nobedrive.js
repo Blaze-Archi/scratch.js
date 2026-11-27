@@ -27,8 +27,9 @@ import {
   SPOT_X, SPOT_Y, SPOT_H, SPOT_NAME, MAP_LIMIT,
   C_BIG, C_TRI_WHITE, FONT_R, FONT_PCT, TRI_STEP, TRI_COUNT, C_TRIS, TRIS_STEP, TRIS_COUNT, TM_RGB, FL_RGB, SF_RGB, C_TYRE, TYRE_PHASES, TYRE_R, C_HILLS, HILLS_W, DEG_PX, C_GLYPH, FONT_CHARS, C_DIGIT,
   C_TACHO, C_SEG, C_SEG_R, SEG_ADV, TACHO_R, DMG_R, DMG_SPAN, DMG_SEGS, DMG_RGB, C_JOY_BASE, C_JOY_KNOB, C_BTN_RESET, C_BTN_CAM, C_BTN_MAP, C_BTN_HORN, C_BTN_ORBIT, C_BTN_ORBIT_ON, C_BTN_SLOW, C_BTN_SLOW_ON, C_BTN_BEAM, C_BTN_BEAM_ON, C_BTN_GATE, C_BTN_GATE_ON, C_BTN_MENU,
-  C_SKY_ORBIT, C_GROUND_ORBIT_1, C_MINIMAP_1, C_BIGMAP_1, C_MENU, C_MENU_SEL, C_HELP, CARD_DX, CARD_Y, CARD_W, CARD_H,
-  MAP_PX, MAP_BIG, SUN_X, SUN_Y, SUN_Z,
+  C_SKY_ORBIT, C_GROUND_ORBIT_1, C_MM_BG_1, C_MM_FRAME, C_MM_CAR, C_BIGMAP_1, C_MENU, C_MENU_SEL, C_HELP, CARD_DX, CARD_Y, CARD_W, CARD_H,
+  MM_HALF, MM_SCALE, MM_COUNT, MM_X0, MM_Y0, MM_X1, MM_Y1, MM_RGB, MAP_MM0, MM_START, MM_ITEM,
+  MAP_BIG, SUN_X, SUN_Y, SUN_Z,
 } from './gen/data.js';
 import { NOBE_COSTUMES, NOBE_BACKDROPS } from './gen/costumes.js';
 import './physics.js';
@@ -123,6 +124,10 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   let spotTimer = 0;
   let ppBase = 0; // the map's first cell in PP_START
   const fallen = []; // props knocked over (0-based), stood up again once far behind
+  const mmSeen = []; // minimap: the pass that last listed each rectangle (one can be in several cells)
+  const mmList = []; // ... the rectangles near the truck, in drawing order (listed every few frames)
+  let mmNo = 0;
+  let mmAt = -99;
   let paused = false;
   let showMap = false;
   let hudOn = true; // V: photo mode hides the HUD
@@ -132,6 +137,10 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   let cx0 = 0; // smoothed camera position
   let cy0 = 0;
   let cz0 = 0;
+  let camPull = 1; // how far out along the line from the truck the camera may go (solids in the way)
+  let camFX = 0; // the camera after keeping it out of solids
+  let camFY = 0;
+  let camFZ = 0;
   let heading = 0; // truck heading, degrees clockwise from north
   // controls
   let gasIn = 0;
@@ -165,6 +174,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
   let grounded = false;
   let lastGas = 0;
   let damage = 0;
+  let lostHeard = 0; // wheels lost so far that have been heard
   let impactCool = 0;
   let fps = 30;
   let fpsTimer = 0;
@@ -221,6 +231,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     setupWorldPhysics(m);
     worldRenderInit(m);
     fallen.length = 0;
+    mmAt = -99;
     goSpot(0);
     for (let i = 0; i < 30; i++) stepPhysics();
     afterPhysics();
@@ -454,11 +465,15 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     // wheel speed from the driven wheels' rolling (metres per frame -> m/s)
     let ws = 0;
     let touching = 0;
+    let on = 0;
     for (let w = 0; w < wheelCount; w++) {
-      ws += wspin[w];
-      if (wtouch[w] > 0) touching++;
+      if (woff[w] === 0) {
+        ws += wspin[w];
+        on++;
+        if (wtouch[w] > 0) touching++;
+      }
     }
-    wheelSpeed = (Math.abs(ws / wheelCount) * 30) / timeScale; // (slow motion: shorter frames)
+    wheelSpeed = (Math.abs(ws / Math.max(1, on)) * 30) / timeScale; // (slow motion: shorter frames)
     grounded = touching > 1;
     let ratio = ENG_REVERSE;
     if (gear > 0) ratio = ENG_GEARS[gear - 1];
@@ -533,6 +548,13 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       impactCool = 6;
     }
     if (snapped > 0) sfx('glass', 45);
+    if (wheelsLost > lostHeard) {
+      // a wheel came off
+      lostHeard = wheelsLost;
+      mech('pop', 85);
+      sfx('crunch', 80);
+    }
+    if (wheelsLost < lostHeard) lostHeard = wheelsLost;
     hitProps();
     // fell through the world? (should not happen) put it back
     if (carZ < -20) resetHere();
@@ -587,7 +609,8 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       cx0 = carX - sind(camYawS) * c;
       cy0 = carY - cosd(camYawS) * c;
       cz0 = carZ + 0.6 + sind(16) * 11;
-      setCamera(cx0, cy0, cz0, camYawS, 16);
+      placeCamera(cx0, cy0, cz0);
+      setCamera(camFX, camFY, camFZ, camYawS, 16);
       return;
     }
     if (orbitOn) {
@@ -599,7 +622,8 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       cx0 = carX - sind(camYawS) * c;
       cy0 = carY - cosd(camYawS) * c;
       cz0 = Math.max(carZ + 0.6 + sind(orbPitch) * ORBIT_DIST, 0.5);
-      setCamera(cx0, cy0, cz0, camYawS, orbPitch);
+      placeCamera(cx0, cy0, cz0);
+      setCamera(camFX, camFY, camFZ, camYawS, orbPitch);
       return;
     }
     let d = heading + camOrbit - camYawS;
@@ -612,7 +636,56 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     cx0 += (tx - cx0) * 0.35;
     cy0 += (ty - cy0) * 0.35;
     cz0 += (tz - cz0) * 0.25;
-    setCamera(cx0, cy0, cz0, camYawS, CAM_PITCH[camMode]);
+    placeCamera(cx0, cy0, cz0);
+    setCamera(camFX, camFY, camFZ, camYawS, CAM_PITCH[camMode]);
+  }
+
+  /** Where the camera goes: (x, y, z), unless a solid is in the way. The line from the truck out to
+   * the camera is tested at a few points, and the camera stops short of the first one inside or right
+   * against a solid (a wall the truck crashed into, a building it backed up to). It comes in at once
+   * and eases back out. Leaves it in camFX, camFY, camFZ (the smoothed position is not changed). */
+  function placeCamera(x, y, z) {
+    const tx = carX;
+    const ty = carY;
+    const tz = carZ + 1.3;
+    let clear = 1;
+    for (let k = 1; k <= 5; k++) {
+      const t = k / 5;
+      if (camBlocked(tx + (x - tx) * t, ty + (y - ty) * t, tz + (z - tz) * t)) {
+        clear = Math.max(0.12, (k - 1) / 5 + 0.05);
+        k = 99;
+      }
+    }
+    if (clear < camPull) camPull = clear;
+    else camPull += (clear - camPull) * 0.12;
+    camFX = tx + (x - tx) * camPull;
+    camFY = ty + (y - ty) * camPull;
+    camFZ = tz + (z - tz) * camPull;
+  }
+
+  /** Is (x, y, z) inside a solid or within 0.6 m of one? (the solids of its physics grid cell) */
+  function camBlocked(x, y, z) {
+    const c = Math.floor((x - gridX0) / 32);
+    const r = Math.floor((y - gridY0) / 32);
+    let hit = false;
+    if (c >= 0 && r >= 0 && c < gridW && r < gridH) {
+      const cell = r * gridW + c;
+      const end = cellStart[cell + 1];
+      for (let j = cellStart[cell]; j < end; j++) {
+        const sld = cellSolid[j];
+        const dx = scx[sld - 1] - x;
+        const dy = scy[sld - 1] - y;
+        const dz = scz[sld - 1] - z;
+        const rr = scr[sld - 1] + 0.6;
+        if (dx * dx + dy * dy + dz * dz < rr * rr) {
+          if (solidDistance(sld, x, y, z) < 0.6) {
+            hit = true;
+            j = end;
+          }
+        }
+      }
+    }
+    return hit;
   }
 
   // ---------------------------------------------------------------- HUD
@@ -675,6 +748,117 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     }
   }
 
+  /** The zoomed minimap at (mx, my): 200 m round the truck, north up, scrolling as it drives. Ground
+   * patches and buildings are rectangles of pen strokes cut to the window (cell by cell from the map's
+   * grid; each cell lists patches before what stands on them); then the frame and the truck's arrow. */
+  function drawMinimap(mx, my) {
+    stampAt(C_MM_BG_1 + map - 1, mx, my);
+    const reach = MM_HALF / MM_SCALE;
+    if (frameNo - mmAt >= 8 || frameNo < mmAt) mmGather(reach + 40);
+    const wx0 = carX - reach;
+    const wx1 = carX + reach;
+    const wy0 = carY - reach;
+    const wy1 = carY + reach;
+    switchCostume(C_BIG);
+    if (map === 1) {
+      // the Gridmap's bold grid lines
+      setPenColor(0x8c9088);
+      setPenSize(1);
+      for (let g = Math.ceil(wx0 / 50) * 50; g <= wx1; g += 50) {
+        goToXY(mx + (g - carX) * MM_SCALE, my - MM_HALF);
+        penDown();
+        goToXY(mx + (g - carX) * MM_SCALE, my + MM_HALF);
+        penUp();
+      }
+      for (let g = Math.ceil(wy0 / 50) * 50; g <= wy1; g += 50) {
+        goToXY(mx - MM_HALF, my + (g - carY) * MM_SCALE);
+        penDown();
+        goToXY(mx + MM_HALF, my + (g - carY) * MM_SCALE);
+        penUp();
+      }
+    }
+    for (let k = 0; k < mmList.length; k++) {
+      const i = mmList[k];
+      const x0 = Math.max(MM_X0[i], wx0);
+      const x1 = Math.min(MM_X1[i], wx1);
+      const y0 = Math.max(MM_Y0[i], wy0);
+      const y1 = Math.min(MM_Y1[i], wy1);
+      if (x0 < x1 && y0 < y1) {
+        setPenColor(MM_RGB[i]);
+        mmRect(mx + (x0 - carX) * MM_SCALE, my + (y0 - carY) * MM_SCALE, mx + (x1 - carX) * MM_SCALE, my + (y1 - carY) * MM_SCALE);
+      }
+    }
+    stampAt(C_MM_FRAME, mx, my);
+    switchCostume(C_BIG);
+    goToXY(mx, my);
+    switchCostume(C_MM_CAR);
+    setSize(100);
+    pointInDirection(heading);
+    stamp();
+    pointInDirection(90);
+    drawCalls++;
+  }
+
+  /** List the minimap's rectangles within `reach` metres of the truck, cell by cell (in drawing order). */
+  function mmGather(reach) {
+    mmAt = frameNo;
+    mmNo++;
+    mmList.length = 0;
+    const base = MAP_MM0[map - 1];
+    const c0 = Math.max(0, Math.floor((carX - reach - RG_X0) / RG_CELL));
+    const c1 = Math.min(RG_N - 1, Math.floor((carX + reach - RG_X0) / RG_CELL));
+    const r0 = Math.max(0, Math.floor((carY - reach - RG_X0) / RG_CELL));
+    const r1 = Math.min(RG_N - 1, Math.floor((carY + reach - RG_X0) / RG_CELL));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const cell = base + r * RG_N + c;
+        for (let j = MM_START[cell]; j < MM_START[cell + 1]; j++) {
+          const i = MM_ITEM[j - 1] - 1;
+          if (mmSeen[i] !== mmNo) {
+            mmSeen[i] = mmNo;
+            if (MM_X1[i] > carX - reach && MM_X0[i] < carX + reach && MM_Y1[i] > carY - reach && MM_Y0[i] < carY + reach) mmList.push(i);
+          }
+        }
+      }
+    }
+  }
+
+  function minimapInit() {
+    mmAt = -99;
+    mmSeen.length = 0;
+    for (let i = 0; i < MM_COUNT; i++) mmSeen.push(0);
+  }
+
+  /** A screen rectangle filled with pen strokes at most 10 px thick (their round ends stay inside it). */
+  function mmRect(x0, y0, x1, y1) {
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w >= h) {
+      const n = Math.ceil(h / 10);
+      const t = h / n;
+      setPenSize(t + 0.6);
+      for (let k = 0; k < n; k++) {
+        const y = y0 + t * (k + 0.5);
+        goToXY(x0 + t / 2, y);
+        penDown();
+        goToXY(x1 - t / 2, y);
+        penUp();
+      }
+    } else {
+      const n = Math.ceil(w / 10);
+      const t = w / n;
+      setPenSize(t + 0.6);
+      for (let k = 0; k < n; k++) {
+        const x = x0 + t * (k + 0.5);
+        goToXY(x, y0 + t / 2);
+        penDown();
+        goToXY(x, y1 - t / 2);
+        penUp();
+      }
+    }
+    drawCalls += Math.ceil(Math.max(1, Math.min(w, h)) / 10);
+  }
+
   function drawText(s, x, y) {
     for (let i = 0; i < s.length; i++) {
       const ch = s[i];
@@ -700,17 +884,10 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       return;
     }
     drawTacho(-176, 112);
-    // minimap: the truck as a dot
+    // the zoomed minimap, or the whole map (M)
     if (!showMap) {
-      const mx = 168;
-      const my = touchMode ? 50 : 112;
-      stampAt(C_MINIMAP_1 + map - 1, mx, my);
-      setPenColor(rgb(255, 60, 40));
-      setPenSize(5);
-      switchCostume(C_BIG);
-      goToXY(mx + (carX / (2 * MAP_LIMIT + 20)) * MAP_PX, my + (carY / (2 * MAP_LIMIT + 20)) * MAP_PX);
-      penDown();
-      penUp();
+      if (touchMode) drawMinimap(168, 46);
+      else drawMinimap(168, 110);
     } else {
       stampAt(C_BIGMAP_1 + map - 1, 0, 0);
       setPenColor(rgb(255, 60, 40));
@@ -885,6 +1062,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
       camYawS = heading;
       spotName = SPOT_NAME[k];
       spotTimer = 60;
+      mmAt = -99;
     }
   }
 
@@ -951,6 +1129,7 @@ sprite('Nobe', { costumes: NOBE_COSTUMES, visible: false }, () => {
     beamView = 0;
     timeScale = 1;
     setRotationStyle('all around');
+    minimapInit();
     setQuality(2);
     truckRenderInit();
     // the city waits behind the map menu

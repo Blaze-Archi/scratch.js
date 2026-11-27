@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { VN_X, VN_Y, VN_Z, TRUCK_OZ } from '../gen/data.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const scratchGlobals = {
@@ -10,6 +11,11 @@ const scratchGlobals = {
   cosd: (d) => Math.round(Math.cos((d * Math.PI) / 180) * 1e10) / 1e10,
   atand: (v) => (Math.atan(v) * 180) / Math.PI,
   atan2d: (y, x) => (Math.atan2(y, x) * 180) / Math.PI,
+  // the truck's rest shape (physics.js reads it to tell when a wheel has been torn off)
+  VN_X,
+  VN_Y,
+  VN_Z,
+  TRUCK_OZ,
 };
 
 export function loadPhysics(file = path.join(here, '..', 'physics.js'), extra = '') {

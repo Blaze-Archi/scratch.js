@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTruck } from './truck-build.mjs';
-import { buildMap, mapSVG, mat, LIMIT, MATS, PROPS, MAP_NAMES, SUN as WORLD_SUN } from './world.mjs';
+import { buildMap, mapSVG, mat, LIMIT, MATS, PROPS, MAP_NAMES, SUN as WORLD_SUN, GRID_GROUND } from './world.mjs';
 import { label, textWidth } from '../../nobe/tools/font.js';
 import { PX, WHEEL_R } from './car.js';
 
@@ -304,9 +304,26 @@ add('sky_orbit', svg(484, 300, `<defs><linearGradient id="os" x1="0" y1="0" x2="
 // the ground below the horizon, one per map (the Gridmap's grey concrete, the city's grass)
 const GROUND_GRAD = [['#c9ccc5', '#a9ada5', '#979b93'], ['#b7cfa2', '#8fbb62', '#628f3b']];
 GROUND_GRAD.forEach(([a, b, c], i) => add(`ground_orbit_${i + 1}`, svg(484, 500, `<defs><linearGradient id="og" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="0.06" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient></defs><rect width="484" height="500" fill="url(#og)"/>`), [242, 0]));
-// minimap (120 px) and the map screen, one of each per map
-const MAP_PX = 120;
-for (const id of [1, 2]) add(`minimap_${id}`, svg(MAP_PX + 6, MAP_PX + 6, `<rect x="0" y="0" width="${MAP_PX + 6}" height="${MAP_PX + 6}" rx="8" fill="#0c1014" fill-opacity="0.7"/><g transform="translate(3 3)"><clipPath id="mc"><rect width="${MAP_PX}" height="${MAP_PX}" rx="6"/></clipPath><g clip-path="url(#mc)">${mapSVG(MAP_PX, id, { detail: false })}</g></g>`), [(MAP_PX + 6) / 2, (MAP_PX + 6) / 2]);
+// the zoomed minimap (drawn with the pen round the truck): a window MM_HALF px either way from its
+// centre, its background per map (the Gridmap's concrete, the city's asphalt), a frame laid over the
+// edges (it hides the round ends of pen strokes cut off at the window's edge) and the truck's arrow
+const MM_HALF = 60;
+const MM_SCALE = 0.6; // px per metre: the window shows 200 m across
+const MM_FRAME = 6; // the frame covers this much of the window's edge
+for (const col of [GRID_GROUND, '#555555']) {
+  const w = 2 * MM_HALF + 8;
+  add(`mm_bg_${col === GRID_GROUND ? 1 : 2}`, svg(w, w, `<rect x="2" y="2" width="${w - 4}" height="${w - 4}" rx="9" fill="${col}"/>`), [w / 2, w / 2]);
+}
+{
+  const w = 2 * MM_HALF + 8;
+  const c = w / 2;
+  const inner = MM_HALF - MM_FRAME;
+  // a ring: the outer rounded square minus the inner one (even-odd)
+  const rr = (x, y, ww, hh, r) => `M${x + r} ${y} H${x + ww - r} A${r} ${r} 0 0 1 ${x + ww} ${y + r} V${y + hh - r} A${r} ${r} 0 0 1 ${x + ww - r} ${y + hh} H${x + r} A${r} ${r} 0 0 1 ${x} ${y + hh - r} V${y + r} A${r} ${r} 0 0 1 ${x + r} ${y} Z`;
+  add('mm_frame', svg(w, w, `<path d="${rr(1, 1, w - 2, w - 2, 10)} ${rr(c - inner, c - inner, 2 * inner, 2 * inner, 5)}" fill="#0c1014" fill-opacity="0.92" fill-rule="evenodd"/><path d="${rr(1, 1, w - 2, w - 2, 10)}" fill="none" stroke="#ffffff" stroke-opacity="0.3" stroke-width="2"/>`), [c, c]);
+  // (pointing right: Scratch shows a costume as drawn when its sprite points in direction 90)
+  add('mm_car', svg(18, 16, `<path d="M16.5 8 L2 14.5 L5.5 8 L2 1.5 Z" fill="#ff3c28" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>`), [8, 8]);
+}
 const MAP_BIG = 340;
 for (const id of [1, 2]) add(`bigmap_${id}`, svg(MAP_BIG + 10, MAP_BIG + 10, `<rect x="0" y="0" width="${MAP_BIG + 10}" height="${MAP_BIG + 10}" rx="10" fill="#0c1014" fill-opacity="0.85"/><g transform="translate(5 5)">${mapSVG(MAP_BIG, id)}</g>`), [(MAP_BIG + 10) / 2, (MAP_BIG + 10) / 2]);
 // the map menu: the title and a card per map (a picture of it, its name, what is there)
@@ -666,6 +683,61 @@ val('PROP_PXM', PROP_PXM);
   list('PG_START', start); list('PG_ITEM', items);
   list('PP_START', pstart); list('PP_ITEM', pitems);
 }
+// the zoomed minimap: per map, its ground patches and bigger solids as rectangles (bounding boxes;
+// round patches a little inside theirs), patches first, in the render grid's cells (each cell's list in
+// that order, so drawing cell by cell still puts a patch under what stands on it). The city's asphalt
+// is the minimap's background; the grass round it is four rectangles.
+{
+  const rects = [];
+  const start = [], items = [], mm0 = [];
+  const CELLR = 64;
+  const x0g = -LIMIT - 32;
+  const n = Math.ceil((2 * LIMIT + 64) / CELLR);
+  MAPS.forEach((M, m) => {
+    const mine = [];
+    const box = (pts, shrink, rgb) => {
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      let a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys);
+      if (shrink < 1) {
+        const mx = (a + b) / 2, my = (c + d) / 2;
+        a = mx + (a - mx) * shrink; b = mx + (b - mx) * shrink; c = my + (c - my) * shrink; d = my + (d - my) * shrink;
+      }
+      mine.push({ x0: r2(a), y0: r2(c), x1: r2(b), y1: r2(d), rgb: hex(rgb) });
+    };
+    if (m === 1) {
+      const R = 407, E = LIMIT + 20;
+      const g = wmat(mat(M.ground)).rgb;
+      box([[-E, -E], [E, -R]], 1, g); box([[-E, R], [E, E]], 1, g); box([[-E, -R], [-R, R]], 1, g); box([[R, -R], [E, R]], 1, g);
+    }
+    for (const f of M.flats) {
+      const xs = f.p.map((p) => p[0]);
+      if (m === 1 && Math.max(...xs) - Math.min(...xs) > 500) continue; // the city's asphalt
+      box(f.p, f.p.length >= 8 ? 0.8 : 1, wmat(f.mat).rgb);
+    }
+    for (const o of M.solids) {
+      if (o.r < 4.5) continue;
+      const top = o.faces.reduce((a, f) => (f.n[2] > a.n[2] ? f : a));
+      box(o.verts, o.kind === 'prism' ? 0.85 : 1, wmat(top.mat).rgb);
+    }
+    const base = rects.length;
+    const cells = Array.from({ length: n * n }, () => []);
+    mine.forEach((q, k) => {
+      const c0 = Math.max(0, Math.floor((q.x0 - x0g) / CELLR)), c1 = Math.min(n - 1, Math.floor((q.x1 - x0g) / CELLR));
+      const r0 = Math.max(0, Math.floor((q.y0 - x0g) / CELLR)), r1 = Math.min(n - 1, Math.floor((q.y1 - x0g) / CELLR));
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) cells[r * n + c].push(base + k + 1);
+    });
+    mm0.push(start.length);
+    for (const c of cells) { start.push(items.length + 1); items.push(...c); }
+    start.push(items.length + 1);
+    rects.push(...mine);
+  });
+  val('MM_COUNT', rects.length);
+  list('MM_X0', rects.map((q) => q.x0)); list('MM_Y0', rects.map((q) => q.y0));
+  list('MM_X1', rects.map((q) => q.x1)); list('MM_Y1', rects.map((q) => q.y1));
+  list('MM_RGB', rects.map((q) => q.rgb));
+  list('MAP_MM0', mm0); list('MM_START', start); list('MM_ITEM', items);
+  console.log(`minimap: ${rects.length} rectangles, ${items.length} cell entries`);
+}
 // places to start from (number keys)
 {
   const all = MAPS.flatMap((M) => M.spawns);
@@ -710,8 +782,10 @@ val('FONT_R', FONT_CHARS.indexOf('R'));
 val('FONT_PCT', FONT_CHARS.indexOf('%'));
 val('FONT_CHARS', FONT_CHARS);
 val('C_DIGIT', bigDigit0);
-for (const n of ['tacho', 'joy_base', 'joy_knob', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'btn_orbit', 'btn_orbit_on', 'btn_slow', 'btn_slow_on', 'btn_beam', 'btn_beam_on', 'btn_gate', 'btn_gate_on', 'btn_menu', 'sky_orbit', 'ground_orbit_1', 'minimap_1', 'bigmap_1', 'menu', 'menu_sel', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
-val('MAP_PX', MAP_PX);
+for (const n of ['tacho', 'joy_base', 'joy_knob', 'btn_reset', 'btn_cam', 'btn_map', 'btn_horn', 'btn_orbit', 'btn_orbit_on', 'btn_slow', 'btn_slow_on', 'btn_beam', 'btn_beam_on', 'btn_gate', 'btn_gate_on', 'btn_menu', 'sky_orbit', 'ground_orbit_1', 'mm_bg_1', 'mm_frame', 'mm_car', 'bigmap_1', 'menu', 'menu_sel', 'help']) val(`C_${n.toUpperCase()}`, num[n]);
+val('MM_HALF', MM_HALF);
+val('MM_SCALE', MM_SCALE);
+val('MM_INNER', MM_HALF - MM_FRAME + 1);
 val('TACHO_R', TACHO_R);
 val('C_SEG', num.seg_0);
 val('C_SEG_R', num.seg_R);
